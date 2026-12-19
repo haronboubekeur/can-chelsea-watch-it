@@ -810,31 +810,36 @@ button:active{transform:scale(.96)}
   background: #1b0e14;
 }
 
+
+/* Pet & Animal Safety Warning Banner */
+.pet-warn-banner{
+  border-radius:16px;padding:12px 15px;display:grid;gap:6px;
+  font-size:13px;font-weight:700;line-height:1.4;
+}
+.pet-warn-banner.danger{
+  background:rgba(225,29,72,.14);border:2px solid #e11d48;color:#9f1239;
+}
+.pet-warn-banner.safe{
+  background:rgba(16,185,129,.12);border:2px solid #10b981;color:#065f46;
+}
+.pet-warn-banner.unknown{
+  background:rgba(245,158,11,.10);border:1.5px dashed #f59e0b;color:#92400e;
+}
+.pet-warn-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:800}
+.pet-warn-tags{display:flex;gap:6px;flex-wrap:wrap}
+.pet-tag{
+  display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:99px;
+  font-size:11.5px;font-weight:800;background:#fff;border:1px solid rgba(225,29,72,.35);color:#be123c;
+}
+.pet-tag.safe{border-color:rgba(16,185,129,.4);color:#047857}
+.player-pet-warn{
+  font-size:11.5px;font-weight:800;color:#fecdd3;background:rgba(225,29,72,.28);
+  border:1px solid rgba(244,63,94,.65);padding:3px 10px;border-radius:99px;
+}
+
 </style>
 </head>
 <body>
-
-<div id="profileOverlay" class="profile-overlay" role="dialog" aria-modal="true" aria-label="Choose profile">
-  <div class="profile-brand">
-    <span class="brand-dot" aria-hidden="true">🎀</span>
-    <span>Can Chelsea Watch It?</span>
-  </div>
-  <h1 class="profile-heading">🎀 Who's watching tonight?</h1>
-  <div class="profile-grid">
-    <button type="button" class="profile-card" data-profile="Chelsea">
-      <div class="profile-avatar p1">🎀</div>
-      <span class="profile-name">Chelsea</span>
-    </button>
-    <button type="button" class="profile-card" data-profile="Hidayet and wiam">
-      <div class="profile-avatar p2">H</div>
-      <span class="profile-name">Hidayet and wiam</span>
-    </button>
-    <button type="button" class="profile-card" data-profile="Other">
-      <div class="profile-avatar p3">O</div>
-      <span class="profile-name">Other</span>
-    </button>
-  </div>
-</div>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <symbol id="sv-strawberry" viewBox="0 0 24 24"><path d="M12 22C6.5 18.5 3.8 13 5.3 9c1.2-2.6 4.4-2.3 6.7-1.2 2.3-1.1 5.5-1.4 6.7 1.2 1.5 4-1.2 9.5-6.7 13z" fill="#E63946"/><path d="M12 7.6 8.2 5.6l1.6-.2L9 3l3 1.6L15 3l-.8 2.4 1.6.2z" fill="#7BC67E"/><g fill="#FFF9F5"><circle cx="9" cy="12" r=".8"/><circle cx="12" cy="14.5" r=".8"/><circle cx="15" cy="12" r=".8"/><circle cx="10.5" cy="17.5" r=".8"/><circle cx="13.5" cy="17.5" r=".8"/></g></symbol>
@@ -859,7 +864,7 @@ button:active{transform:scale(.96)}
       <button type="button" id="clearSearch" class="clr" hidden aria-label="Clear search">×</button>
     </div>
     <div class="nav-right">
-      <div class="who-pill">
+      <div class="who-pill" style="display:none">
         <span id="whoLabel" hidden></span>
         <input type="text" id="meInput" maxlength="20" placeholder="Your name">
         <button type="button" id="meBtn">Save</button>
@@ -996,6 +1001,7 @@ button:active{transform:scale(.96)}
           <div id="mMeta" class="m-meta"></div>
         </div>
       </div>
+      <div id="mPetWarnBanner" class="pet-warn-banner unknown" hidden></div>
       <p id="mOverview" class="m-overview"></p>
       <div id="mDtddWrap" class="m-section" hidden>
         <div class="m-sec-title">Does The Dog Die?</div>
@@ -1164,6 +1170,7 @@ button:active{transform:scale(.96)}
       <button type="button" id="playerBackBtn" class="btn-soft" style="padding:6px 14px;font-size:13px">← Back</button>
       <span id="playerTitle" class="player-title">Now Playing</span>
       <span id="playerEpBadge" class="player-ep-badge" hidden></span>
+      <span id="playerPetWarn" class="player-pet-warn" hidden></span>
     </div>
     <div class="player-controls">
       <div id="playerTvNav" style="display:none;align-items:center;gap:6px">
@@ -1417,47 +1424,13 @@ var store = (function(){
     toast('Reset to VidSrc!');
   };
 
-  // Profiles (Who's watching?)
-  var myName = '';
-  try { myName = localStorage.getItem('ccwi_name') || ''; } catch(e){}
+  // Single profile: Chelsea
+  var myName = 'Chelsea';
+  try { localStorage.setItem('ccwi_name', 'Chelsea'); } catch(e){}
   function syncNameUI(){
-    if (myName) { $('whoLabel').textContent = myName; $('whoLabel').hidden = false; $('meInput').hidden = true; $('meBtn').textContent = 'Switch'; }
-    else { $('whoLabel').hidden = true; $('meInput').hidden = true; $('meBtn').textContent = 'Profiles'; }
+    if ($('whoLabel')) { $('whoLabel').textContent = 'Chelsea'; $('whoLabel').hidden = true; }
   }
-  function openProfilePicker(){
-    var ov = $('profileOverlay');
-    if (ov) ov.hidden = false;
-  }
-  function selectProfile(name){
-    myName = name;
-    try { localStorage.setItem('ccwi_name', name); } catch(e){}
-    customCols = loadProfileCols(name);
-    watchUrlTemplate = loadProfileWatchUrl(name);
-    activeCol = null;
-    fypSignature = '';
-    savedBy = '';
-    savedStream = '';
-    listQuery = '';
-    if ($('listSearch')) $('listSearch').value = '';
-    if ($('detailModal') && !$('detailModal').hidden) closeModal();
-    syncNameUI();
-    var ov = $('profileOverlay');
-    if (ov) ov.hidden = true;
-    store.switchRoom(getProfileRoom(name)).then(function(){
-      if (view === 'saved' || view === 'watched') renderSaved();
-      else if (view === 'cols') renderCollections();
-      else loadBrowse();
-    });
-    toast('Switched to ' + name);
-  }
-  document.querySelectorAll('.profile-card[data-profile]').forEach(function(btn){
-    btn.onclick = function(){ selectProfile(btn.getAttribute('data-profile')); };
-  });
-  $('meBtn').onclick = openProfilePicker;
-  $('meInput').addEventListener('keydown', function(e){ if (e.key === 'Enter') openProfilePicker(); });
   syncNameUI();
-  // Always show profile picker on initial open so user can pick who's watching
-  openProfilePicker();
 
   // TMDB API
   var TMDB = 'https://api.themoviedb.org/3';
@@ -2509,6 +2482,7 @@ var store = (function(){
     var url = isTv ? getWatchUrl(d, s, e) : getWatchUrl(d);
     $('playerTitle').textContent = d.title || 'Now Playing';
     $('playerEpBadge').hidden = !isTv;
+    updatePlayerPetBadge(d);
     if (isTv) $('playerEpBadge').textContent = 'S' + s + ' · E' + e;
     $('playerTvNav').style.display = isTv ? 'inline-flex' : 'none';
     $('playerSeason').value = s;
@@ -2624,37 +2598,101 @@ var store = (function(){
       })
       .catch(function(){ return null; });
   }
+  var PET_ANIMAL_RE = /\b(dog|dogs|cat|cats|pet|pets|animal|animals|horse|horses|puppy|kitten)\b.*\b(die|dies|died|death|kill|killed|harm|harmed|hurt|abuse|abused|torture|tortured|cruel|cruelty|abandon|abandoned|sad)\b|\b(animal abuse|animal cruelty|animal harm|dog dies|cat dies|pet dies|horse dies)\b/i;
+  var lastPetWarnMap = {};
+
+  function updatePlayerPetBadge(d){
+    var el = $('playerPetWarn');
+    if (!el) return;
+    var key = d && (d.tmdbId ? (d.tmdbType || d.kind || 'm') + ':' + d.tmdbId : norm(d.title));
+    var warn = key ? lastPetWarnMap[key] : null;
+    if (warn && warn.length) {
+      el.textContent = '🐾 Warning: ' + warn[0];
+      el.hidden = false;
+    } else {
+      el.hidden = true;
+    }
+  }
+
   function renderDtddSection(d, imdbId){
-    var wrap = $('mDtddWrap'), body = $('mDtddBody');
+    var wrap = $('mDtddWrap'), body = $('mDtddBody'), banner = $('mPetWarnBanner');
     if (!wrap || !body || !d) return;
     var searchUrl = 'https://www.doesthedogdie.com/search?q=' + encodeURIComponent(d.title || '');
+    var key = d.tmdbId ? (d.tmdbType || d.kind || 'm') + ':' + d.tmdbId : norm(d.title);
+
     wrap.hidden = false;
     body.innerHTML = '<a class="prov-chip" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">Check DoesTheDogDie ↗</a>';
-    if (!DTDD_API_KEY || !imdbId) return;
+
+    if (banner) {
+      banner.hidden = false;
+      banner.className = 'pet-warn-banner unknown';
+      banner.innerHTML = '<div class="pet-warn-hd"><span>🐾 Checking pet &amp; animal warnings...</span><a class="prov-chip" style="font-size:11px;padding:3px 9px" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">DoesTheDogDie ↗</a></div>';
+    }
+
+    if (!DTDD_API_KEY || !imdbId) {
+      if (banner) {
+        banner.innerHTML = '<div class="pet-warn-hd"><span>🐾 Pet &amp; Animal Safety Check</span><a class="prov-chip" style="font-size:11px;padding:3px 9px" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">Check on DoesTheDogDie ↗</a></div><div style="font-size:12px;font-weight:600">Look up this title on DoesTheDogDie to confirm if any pet dies or animal abuse appears.</div>';
+      }
+      return;
+    }
+
     fetchDtddByImdb(imdbId).then(function(media){
       if (!modalData || (modalData.tmdbId && d.tmdbId && modalData.tmdbId !== d.tmdbId)) return;
       var stats = media && media.topicItemStats;
-      if (!Array.isArray(stats) || !stats.length) return;
-      var dogStat = stats.find(function(s){
-        return s.topicId === 153 || /dog dies/i.test((s.topic && s.topic.name) || '');
+      if (!Array.isArray(stats) || !stats.length) {
+        if (banner) {
+          banner.className = 'pet-warn-banner unknown';
+          banner.innerHTML = '<div class="pet-warn-hd"><span>🐾 Couldn't auto-load warnings</span><a class="prov-chip" style="font-size:11px;padding:3px 9px" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">Check on DoesTheDogDie ↗</a></div><div style="font-size:12px;font-weight:600">Click the link to check pet deaths and animal abuse directly on DoesTheDogDie.</div>';
+        }
+        return;
+      }
+
+      var petHits = [];
+      var petSafe = [];
+      stats.forEach(function(s){
+        var name = (s.topic && (s.topic.name || s.topic.doesName)) || '';
+        var isPetTopic = s.topicId === 153 || PET_ANIMAL_RE.test(name);
+        if (!isPetTopic) return;
+        var yes = Number(s.yesSum) || 0, no = Number(s.noSum) || 0;
+        if (yes > no && yes > 0) {
+          petHits.push({ name: name || 'Dog dies', yes: yes, no: no });
+        } else if (no >= yes && no > 0) {
+          petSafe.push({ name: name || 'Dog dies', yes: yes, no: no });
+        }
       });
+
+      if (petHits.length) {
+        lastPetWarnMap[key] = petHits.map(function(h){ return h.name; });
+        if (banner) {
+          banner.className = 'pet-warn-banner danger';
+          banner.innerHTML =
+            '<div class="pet-warn-hd"><span>⚠️ Pet / Animal Warning</span><a class="prov-chip" style="font-size:11px;padding:3px 9px" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">Full report ↗</a></div>' +
+            '<div class="pet-warn-tags">' + petHits.map(function(h){
+              return '<span class="pet-tag">🐾 ' + h.name + ' (Yes ' + h.yes + ' / No ' + h.no + ')</span>';
+            }).join('') + '</div>';
+        }
+      } else {
+        delete lastPetWarnMap[key];
+        if (banner) {
+          banner.className = 'pet-warn-banner safe';
+          banner.innerHTML =
+            '<div class="pet-warn-hd"><span>✅ No pet deaths or animal abuse flagged</span><a class="prov-chip" style="font-size:11px;padding:3px 9px" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">Full report ↗</a></div>' +
+            (petSafe.length ? '<div class="pet-warn-tags">' + petSafe.slice(0, 3).map(function(h){
+              return '<span class="pet-tag safe">' + h.name + ': No (' + h.no + ')</span>';
+            }).join('') + '</div>' : '');
+        }
+      }
+
       var triggered = stats
         .filter(function(s){ return (s.yesSum || 0) > (s.noSum || 0) && (s.yesSum || 0) > 0; })
         .slice(0, 6);
-      var chips = [];
-      if (dogStat) {
-        var dogYes = dogStat.yesSum || 0, dogNo = dogStat.noSum || 0;
-        var dogLabel = dogYes > dogNo ? ('🐕 Dog dies (Yes ' + dogYes + ')') : ('🐕 Dog lives (No ' + dogNo + ')');
-        chips.push('<span class="chip-badge">' + dogLabel + '</span>');
-      }
-      triggered.forEach(function(s){
+      var chips = triggered.map(function(s){
         var name = (s.topic && s.topic.name) || 'Trigger';
-        chips.push('<span class="chip-badge">⚠️ ' + name + ' (' + s.yesSum + ')</span>');
+        return '<span class="chip-badge">⚠️ ' + name + ' (' + s.yesSum + ')</span>';
       });
-      if (chips.length) {
-        body.innerHTML = chips.join(' ') +
-          ' <a class="prov-chip" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">Full list ↗</a>';
-      }
+      body.innerHTML = (chips.length ? chips.join(' ') + ' ' : '') +
+        '<a class="prov-chip" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">Full list on DoesTheDogDie ↗</a>';
+      updatePlayerPetBadge(d);
     });
   }
 
@@ -2679,7 +2717,7 @@ var store = (function(){
     dismissed = list;
   }, function(){
     toast("Couldn't reach Firebase. Saving locally on this device.");
-  }, getProfileRoom(myName || 'Chelsea'));
+  }, 'ccwi-chelsea');
 })();
 </script>
 </body>
