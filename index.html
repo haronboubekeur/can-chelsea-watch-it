@@ -837,6 +837,185 @@ button:active{transform:scale(.96)}
   border:1px solid rgba(244,63,94,.65);padding:3px 10px;border-radius:99px;
 }
 
+
+/* === QoL & Modern Interface Upgrade === */
+:root, [data-theme="hellokitty"] {
+  --bg: #fff5f8;
+  --card: #ffffff;
+  --card-2: #fff0f5;
+  --text: #3a1f2b;
+  --muted: #8c5c70;
+  --line: rgba(255, 105, 150, 0.24);
+  --accent: #ff4d8d;
+  --accent-strong: #ff699e;
+  --chip: #ffe4ee;
+  --shadow: 0 12px 28px rgba(255, 105, 150, 0.14);
+}
+[data-theme="darkmode"] {
+  --bg: #0f0d14;
+  --bg2: #171420;
+  --card: #1b1726;
+  --card-2: #241f32;
+  --text: #f8eff4;
+  --muted: #b39cb0;
+  --line: rgba(255, 105, 150, 0.22);
+  --accent: #ff4d8d;
+  --accent-strong: #ff699e;
+  --accent-text: #ffffff;
+  --chip: rgba(255, 105, 150, 0.14);
+  --heart: #ff4d8d;
+  --gold: #fbbf24;
+  --mint: #34d399;
+  --shadow: 0 14px 34px rgba(0, 0, 0, 0.52);
+  --nav-bg: rgba(15, 13, 20, 0.94);
+  color-scheme: dark;
+}
+[data-theme="darkmode"] body {
+  background: radial-gradient(circle at 12% 8%, rgba(255, 77, 141, 0.12), transparent 36%), #0f0d14;
+  color: var(--text);
+}
+[data-theme="darkmode"] .nav {
+  background: var(--nav-bg);
+  border-bottom: 1px solid var(--line);
+}
+[data-theme="darkmode"] .pcard,
+[data-theme="darkmode"] .hero,
+[data-theme="darkmode"] .fyp-banner,
+[data-theme="darkmode"] .stat-card,
+[data-theme="darkmode"] .col-card,
+[data-theme="darkmode"] .mbox,
+[data-theme="darkmode"] .m-controls,
+[data-theme="darkmode"] .prog-wrap,
+[data-theme="darkmode"] .pick-result,
+[data-theme="darkmode"] .empty,
+[data-theme="darkmode"] .timeline-box {
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+[data-theme="darkmode"] .nav-search input,
+[data-theme="darkmode"] .sel,
+[data-theme="darkmode"] .inp,
+[data-theme="darkmode"] .pill,
+[data-theme="darkmode"] .icon-btn,
+[data-theme="darkmode"] .pick-input {
+  background: var(--card-2);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+[data-theme="darkmode"] .m-banner::after {
+  background: linear-gradient(0deg, var(--card) 6%, transparent 85%);
+}
+[data-theme="darkmode"] .btn-soft {
+  background: var(--chip);
+  color: var(--text);
+}
+[data-theme="darkmode"] .brand { color: var(--text); }
+
+/* Cleaner Navbar spacing & mobile friendliness */
+.nav-in { gap: 12px; padding: 10px 20px; }
+.nav-tabs { padding: 4px; gap: 3px; }
+.nav-tabs button { padding: 7px 14px; font-size: 13px; }
+.nav-search input { padding: 9px 36px 9px 16px; }
+.nav-right { gap: 8px; }
+
+/* Better Genre Bar & Horizontal Row Arrows */
+.genres {
+  gap: 8px;
+  padding: 2px 2px 10px;
+  align-items: center;
+}
+.genres button {
+  border: 1.5px solid var(--line);
+  background: var(--card);
+  padding: 7px 15px;
+  font-weight: 700;
+}
+.genres button.on {
+  border-color: var(--accent-strong);
+  box-shadow: 0 4px 12px rgba(255, 77, 141, 0.25);
+}
+.sec-wrap { position: relative; }
+.row-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 6;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--text);
+  border: 1.5px solid var(--line);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  opacity: 0.92;
+}
+.row-arrow:hover { opacity: 1; background: var(--accent-strong); color: #fff; border-color: var(--accent-strong); }
+.row-arrow.prev { left: -12px; }
+.row-arrow.next { right: -12px; }
+@media (max-width: 720px) { .row-arrow { display: none; } }
+
+/* Back to Top floating button */
+.back-top-btn {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 55;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--accent-strong);
+  color: #fff;
+  box-shadow: 0 10px 24px rgba(255, 77, 141, 0.35);
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(10px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.back-top-btn.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+/* Smooth compact card hover & active polish */
+.pcard-title { font-size: 13.5px; }
+.card-watch-btn { width: 100%; margin-top: 6px; padding: 7px 10px; font-size: 12px; }
+
+/* Settings Quick Options Modal polish */
+.qol-grid { display: grid; gap: 12px; }
+.qol-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 700;
+}
+.kbd-hint {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--chip);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 800;
+}
+/* Compact Card View option */
+body.compact-grid .grid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
+body.compact-grid .row-scroll { grid-auto-columns: 136px; gap: 10px; }
+body.compact-grid .pcard-body { padding: 8px 9px 9px; }
+body.compact-grid .pcard-title { font-size: 12px; }
+
 </style>
 </head>
 <body>
@@ -869,7 +1048,9 @@ button:active{transform:scale(.96)}
         <input type="text" id="meInput" maxlength="20" placeholder="Your name">
         <button type="button" id="meBtn">Save</button>
       </div>
-      <button type="button" id="watchSiteBtn" class="icon-btn" title="Change Watch Website" aria-label="Change Watch Website">⚙</button>
+      <button type="button" id="themeToggleBtn" class="icon-btn" title="Toggle Pink / Dark Mode" aria-label="Toggle theme">🌙</button>
+      <button type="button" id="compactToggleBtn" class="icon-btn" title="Toggle Compact Cards" aria-label="Toggle compact view">⊞</button>
+      <button type="button" id="watchSiteBtn" class="icon-btn" title="Settings &amp; Watch Website" aria-label="Settings">⚙</button>
       <button type="button" id="pickBtn" class="spin-top">
         <svg class="sv" aria-hidden="true"><use href="#sv-bow"></use></svg>
         <span>Tonight's Pick</span>
@@ -1196,6 +1377,7 @@ button:active{transform:scale(.96)}
   </div>
 </div>
 
+<button type="button" id="backTopBtn" class="back-top-btn" aria-label="Back to top" title="Back to top">↑</button>
 <div id="toasts" class="toast-wrap" aria-live="polite"></div>
 
 <script>
@@ -1712,7 +1894,18 @@ var store = (function(){
     sec.appendChild(hd);
     var wrap = document.createElement('div'); wrap.className = isGrid ? 'grid' : 'row-scroll';
     list.forEach(function(x){ wrap.appendChild(buildCard(x)); });
-    sec.appendChild(wrap); container.appendChild(sec);
+    if (!isGrid && list.length > 3) {
+      var sw = document.createElement('div'); sw.className = 'sec-wrap';
+      var prevB = document.createElement('button'); prevB.type = 'button'; prevB.className = 'row-arrow prev'; prevB.textContent = '‹'; prevB.setAttribute('aria-label', 'Scroll left');
+      var nextB = document.createElement('button'); nextB.type = 'button'; nextB.className = 'row-arrow next'; nextB.textContent = '›'; nextB.setAttribute('aria-label', 'Scroll right');
+      prevB.onclick = function(){ wrap.scrollBy({ left: -540, behavior: 'smooth' }); };
+      nextB.onclick = function(){ wrap.scrollBy({ left: 540, behavior: 'smooth' }); };
+      sw.appendChild(prevB); sw.appendChild(wrap); sw.appendChild(nextB);
+      sec.appendChild(sw);
+    } else {
+      sec.appendChild(wrap);
+    }
+    container.appendChild(sec);
   }
 
   var browseSeq = 0, lastFypMount = null, fypSignature = '';
@@ -2687,6 +2880,49 @@ var store = (function(){
       updatePlayerPetBadge(d);
     });
   }
+
+  
+  // === QoL Controls: Theme Toggle, Compact View, Back to Top, Keyboard Shortcuts ===
+  (function initQol(){
+    var savedTheme = 'hellokitty';
+    try { savedTheme = localStorage.getItem('ccwi_theme') || 'hellokitty'; } catch(e){}
+    function applyTheme(t){
+      document.documentElement.setAttribute('data-theme', t);
+      var tb = $('themeToggleBtn');
+      if (tb) tb.textContent = t === 'darkmode' ? '🎀' : '🌙';
+      try { localStorage.setItem('ccwi_theme', t); } catch(e){}
+    }
+    applyTheme(savedTheme);
+    if ($('themeToggleBtn')) {
+      $('themeToggleBtn').onclick = function(){
+        var cur = document.documentElement.getAttribute('data-theme') || 'hellokitty';
+        applyTheme(cur === 'darkmode' ? 'hellokitty' : 'darkmode');
+      };
+    }
+
+    var isCompact = false;
+    try { isCompact = localStorage.getItem('ccwi_compact') === '1'; } catch(e){}
+    function applyCompact(on){
+      document.body.classList.toggle('compact-grid', !!on);
+      try { localStorage.setItem('ccwi_compact', on ? '1' : '0'); } catch(e){}
+    }
+    applyCompact(isCompact);
+    if ($('compactToggleBtn')) {
+      $('compactToggleBtn').onclick = function(){
+        isCompact = !isCompact;
+        applyCompact(isCompact);
+        toast(isCompact ? 'Compact card view ON' : 'Standard card view ON');
+      };
+    }
+
+    var bt = $('backTopBtn');
+    if (bt) {
+      bt.onclick = function(){ window.scrollTo({ top: 0, behavior: 'smooth' }); };
+      window.addEventListener('scroll', function(){
+        bt.classList.toggle('show', window.scrollY > 420);
+      }, { passive: true });
+    }
+  })();
 
   // Boot
   customCols = loadProfileCols(myName);
