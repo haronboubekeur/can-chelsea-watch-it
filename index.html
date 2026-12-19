@@ -2562,8 +2562,8 @@ var store = (function(){
     }
   });
 
-  // DoesTheDogDie integration (API + localStorage cache + search link fallback)
-  var DTDD_API_KEY = 'ddd_ac450fa00d6039804df12e8b42c79014';
+  // DoesTheDogDie integration (Proxy + localStorage cache + search link fallback)
+  var DTDD_PROXY_URL = 'https://dtdd-proxy.haronboubekeur3.workers.dev';
   var DTDD_CACHE_TTL_MS = 3 * 24 * 60 * 60 * 1000;
   function dtddCacheGet(key){
     try {
@@ -2578,22 +2578,14 @@ var store = (function(){
     try { localStorage.setItem('ccwi_dtdd_' + key, JSON.stringify({ ts: Date.now(), data: data })); } catch(e){}
   }
   function fetchDtddByImdb(imdbId){
-    if (!DTDD_API_KEY || !imdbId) return Promise.resolve(null);
+    if (!DTDD_PROXY_URL || !imdbId) return Promise.resolve(null);
     var cached = dtddCacheGet(imdbId);
     if (cached) return Promise.resolve(cached);
-    var headers = { 'X-API-KEY': DTDD_API_KEY, 'Accept': 'application/json' };
-    return fetch('https://www.doesthedogdie.com/dddsearch?imdb=' + encodeURIComponent(imdbId), { headers: headers })
+    var sep = DTDD_PROXY_URL.indexOf('?') > -1 ? '&' : '?';
+    return fetch(DTDD_PROXY_URL + sep + 'imdb=' + encodeURIComponent(imdbId), { headers: { 'Accept': 'application/json' } })
       .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(search){
-        var match = search && Array.isArray(search.items)
-          ? (search.items.find(function(it){ return it.imdbId === imdbId; }) || search.items[0])
-          : null;
-        if (!match || !match.id) return null;
-        return fetch('https://www.doesthedogdie.com/media/' + encodeURIComponent(match.id), { headers: headers })
-          .then(function(r){ return r.ok ? r.json() : null; });
-      })
       .then(function(media){
-        if (media) dtddCacheSet(imdbId, media);
+        if (media && Array.isArray(media.topicItemStats)) dtddCacheSet(imdbId, media);
         return media;
       })
       .catch(function(){ return null; });
@@ -2629,7 +2621,7 @@ var store = (function(){
       banner.innerHTML = '<div class="pet-warn-hd"><span>🐾 Checking pet &amp; animal warnings...</span><a class="prov-chip" style="font-size:11px;padding:3px 9px" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">DoesTheDogDie ↗</a></div>';
     }
 
-    if (!DTDD_API_KEY || !imdbId) {
+    if (!DTDD_PROXY_URL || !imdbId) {
       if (banner) {
         banner.innerHTML = '<div class="pet-warn-hd"><span>🐾 Pet &amp; Animal Safety Check</span><a class="prov-chip" style="font-size:11px;padding:3px 9px" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">Check on DoesTheDogDie ↗</a></div><div style="font-size:12px;font-weight:600">Look up this title on DoesTheDogDie to confirm if any pet dies or animal abuse appears.</div>';
       }
