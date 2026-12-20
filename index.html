@@ -2,8 +2,8 @@
 <html lang="en" data-theme="mymelody">
 <head>
 <meta charset="utf-8">
-<title>My Melody Watchlist — Movie & TV Hub</title>
-<meta name="description" content="My Melody Watchlist: a cute pastel movie & TV show hub powered by TMDB and Firebase with automatic episode tracking, dynamic recommendations, and pet safety warnings.">
+<title>Can Chelsea Watch It? — Movie & TV Hub</title>
+<meta name="description" content="Can Chelsea Watch It?: a cute pastel movie & TV show hub powered by TMDB and Firebase with automatic episode tracking, dynamic recommendations, and pet safety warnings.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -344,7 +344,7 @@ body.compact-grid .row-scroll{grid-auto-columns:138px;gap:10px}
   <div class="nav-in">
     <div class="brand" id="brandHome" title="Back to For You">
       <span class="brand-dot" aria-hidden="true">🐰</span>
-      <span>My Melody Watchlist</span>
+      <span>Can Chelsea Watch It?</span>
     </div>
     <nav class="nav-tabs" aria-label="Views">
       <button type="button" id="tabBrowse" class="on">For You</button>
@@ -1588,7 +1588,7 @@ var store = (function(){
   $('sortSel').onchange = function(){ sortBy = $('sortSel').value; renderSaved(); };
   $('quickManualBtn').onclick = function(){ var t = $('quickManualTitle').value.trim(); if (!t) return; addItem({ title: t, kind: $('quickManualKind').value }); $('quickManualTitle').value = ''; };
   $('btnRandomUnwatched').onclick = function(){ var u = items.filter(function(i){ return !i.done; }); if (!u.length) return toast('No unwatched items!'); openDetailPage(u[Math.floor(Math.random() * u.length)]); };
-  $('btnExportJson').onclick = function(){ var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ items: items }, null, 2)], { type: 'application/json' })); a.download = 'my-melody-watchlist-backup.json'; a.click(); };
+  $('btnExportJson').onclick = function(){ var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ items: items }, null, 2)], { type: 'application/json' })); a.download = 'can-chelsea-watch-it-backup.json'; a.click(); };
   $('fileImportJson').onchange = function(e){
     var f = e.target.files && e.target.files[0]; if (!f) return;
     var r = new FileReader(); r.onload = function(){ try { var arr = JSON.parse(r.result).items || []; arr.forEach(function(it){ if (it && it.title && !findSaved(it)) addItem(it); }); toast('Imported backup!'); } catch(err){ toast('Invalid file.'); } };
