@@ -47,7 +47,7 @@
 
   <main id="appMain" class="container" tabindex="-1"></main>
 
-  <!-- Modal / Drawer for Diff Preview, Command Bar, Quick Info -->
+  <!-- Modal / Drawer for Diff Preview, Trailers, Info -->
   <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-header">
@@ -62,7 +62,7 @@
   <!-- Keyboard Command Bar -->
   <div id="cmdBarBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command bar">
     <div class="cmd-card">
-      <input id="cmdInput" type="text" placeholder="Type a command… (home, watchlist, watched, pick, compare, save, settings)" autocomplete="off" />
+      <input id="cmdInput" type="text" placeholder="Type a command… (home, watchlist, watched, shortlist, pick, compare, save, settings)" autocomplete="off" />
       <div id="cmdResults" class="cmd-results"></div>
     </div>
   </div>
@@ -72,7 +72,7 @@
   <footer class="footer">
     <span>Can Chelsea Watch It · v2 · Deterministic rules-based ranking</span>
     <span id="backupAgeLabel" class="muted"></span>
-    <span class="muted">Keys: <code>/</code> search · <code>S</code> skip server · <code>Esc</code> close · <code>Ctrl+K</code> commands</span>
+    <span class="muted">Keys: <code>/</code> search · <code>S</code> skip server · <code>Esc</code> close · <code>Ctrl+K</code> commands · Arrows/Enter on cards</span>
   </footer>
 
   <script src="storage.js"></script>

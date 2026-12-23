@@ -1,5 +1,5 @@
-/* Can Chelsea Watch It — v2 Frontend Controller
- * Hash router: #/ , #/movie/{id} , #/tv/{id} , #/watchlist , #/watched , #/shortlist , #/pick , #/compare , #/settings
+/* Can Chelsea Watch It — v2 Frontend Controller (Complete)
+ * Hash router: #/ , #/movie/{id} , #/tv/{id} , #/person/{id} , #/watchlist , #/watched , #/shortlist , #/pick , #/compare , #/settings
  */
 (function () {
   const S = window.CCWIStorage;
@@ -12,7 +12,6 @@
     IMG_BASE: 'https://image.tmdb.org/t/p/w342'
   };
 
-  // VidFast-first fallback chain
   const SERVERS = [
     { id: 'vidfast', name: 'VidFast', movie: id => `https://vidfast.pro/movie/${id}`, tv: (id, s, e) => `https://vidfast.pro/tv/${id}/${s}/${e}` },
     { id: 'vidsrc', name: 'VidSrc', movie: id => `https://vidsrc.to/embed/movie/${id}`, tv: (id, s, e) => `https://vidsrc.to/embed/tv/${id}/${s}/${e}` },
@@ -32,7 +31,7 @@
     compareKeys: [],
     currentServerIdx: 0,
     circuitOpen: new Set(),
-    forceOverride: false,
+    forceServerId: null,
     filters: { genre: '', runtimeCap: '', language: '', decade: '', minVotes: '', hideSeen: false },
     vetoedKeys: new Set(),
     dtddQueue: new Set(),
@@ -50,31 +49,31 @@
     toast._t = setTimeout(() => el.classList.add('hidden'), 2600);
   };
 
-  function getTitle(item) { return item.title || item.name || 'Untitled'; }
-  function getYear(item) { return (item.release_date || item.first_air_date || '').slice(0, 4) || '—'; }
-  function getMediaType(item) { return item.media_type === 'tv' || item.first_air_date ? 'tv' : 'movie'; }
+  const getTitle = i => i.title || i.name || 'Untitled';
+  const getYear = i => (i.release_date || i.first_air_date || '').slice(0, 4) || '—';
+  const getMediaType = i => (i.media_type === 'tv' || i.first_air_date) ? 'tv' : 'movie';
 
   function buildEmbedUrl(server, mediaType, id, season = 1, ep = 1) {
     const override = (S.getState().watchSite || '').trim().replace(/\/+$/, '');
     if (override) {
-      return mediaType === 'tv'
-        ? `${override}/tv/${id}/${season}/${ep}`
-        : `${override}/movie/${id}`;
+      return mediaType === 'tv' ? `${override}/tv/${id}/${season}/${ep}` : `${override}/movie/${id}`;
     }
     return mediaType === 'tv' ? server.tv(id, season, ep) : server.movie(id);
   }
 
   function rankServers() {
     const health = S.getServerHealth();
-    return SERVERS.map((s, idx) => ({
+    const list = SERVERS.map((s, idx) => ({
       ...s,
       idx,
       score: health[s.id] ? health[s.id].score : (idx === 0 ? 0.9 : 0.72),
-      fails: health[s.id] ? health[s.id].fails : 0
-    })).sort((a, b) => b.score - a.score);
+      fails: health[s.id] ? health[s.id].fails : 0,
+      tripped: session.circuitOpen.has(s.id) && session.forceServerId !== s.id
+    }));
+    // Keep tripped servers at the end unless manually forced
+    return list.sort((a, b) => (Number(a.tripped) - Number(b.tripped)) || (b.score - a.score));
   }
 
-  // DTDD verdict calculation using per-species toggles + manual override lock
   function computeDtddVerdict(key, rawEntry) {
     const override = S.getState().prefs.safetyOverrides[key];
     if (override === 'vetted_safe') return { label: 'Vetted Safe', cls: 'badge-safe', level: 'safe', locked: true };
@@ -82,17 +81,13 @@
     if (!rawEntry || rawEntry.status === 'no_data') return { label: 'No Data', cls: 'badge-neutral', level: 'unknown' };
 
     const species = S.getState().prefs.species;
-    const topics = rawEntry.topics || [];
-    let yesHits = 0;
-    let warnHits = 0;
-
-    for (const t of topics) {
+    let yesHits = 0, warnHits = 0;
+    for (const t of (rawEntry.topics || [])) {
       const cat = (t.species || 'other').toLowerCase();
       if (species[cat] === false) continue;
       if (t.yes > t.no && t.yes >= 3) yesHits++;
       else if (t.yes > 0) warnHits++;
     }
-
     if (yesHits > 0) return { label: 'Unsafe', cls: 'badge-bad', level: 'bad' };
     if (warnHits > 0) return { label: 'Heads Up', cls: 'badge-warn', level: 'warn' };
     return { label: 'Safe', cls: 'badge-safe', level: 'safe' };
@@ -109,7 +104,6 @@
     return hits.slice(0, 8);
   }
 
-  // Rate-limited DTDD pre-check queue
   function enqueueDtdd(item) {
     const key = S.canonicalKey(getMediaType(item), item.id);
     const cache = S.getDtddCache();
@@ -125,28 +119,21 @@
     const key = session.dtddQueue.values().next().value;
     session.dtddQueue.delete(key);
     const [, id] = key.split(':');
-    const item = session.catalog.find(i => S.canonicalKey(getMediaType(i), i.id) === key);
+    const item = findItemByKey(key);
     const title = item ? getTitle(item) : '';
 
     try {
       const res = await fetch(`${CONFIG.DTDD_PROXY}/check?title=${encodeURIComponent(title)}&tmdbId=${id}`);
-      if (res.ok) {
-        const data = await res.json();
-        S.setDtddCacheEntry(key, data);
-      } else {
-        S.setDtddCacheEntry(key, { status: 'no_data', topics: [], comments: [] });
-      }
+      S.setDtddCacheEntry(key, res.ok ? await res.json() : { status: 'no_data', topics: [], comments: [] });
     } catch {
       S.setDtddCacheEntry(key, { status: 'no_data', topics: [], comments: [] });
     }
-
     updateDtddBadgesInDom(key);
     setTimeout(() => { session.dtddInFlight = false; processDtddQueue(); }, 450);
   }
 
   function updateDtddBadgesInDom(key) {
-    const entry = S.getDtddCache()[key];
-    const v = computeDtddVerdict(key, entry);
+    const v = computeDtddVerdict(key, S.getDtddCache()[key]);
     $$(`[data-dtdd-key="${key}"]`).forEach(el => {
       el.className = `badge ${v.cls}`;
       el.textContent = v.label;
@@ -170,9 +157,7 @@
     const diff = S.getDiff();
     $('#draftBadge').classList.toggle('hidden', !dirty);
     $('#saveBar').classList.toggle('hidden', !dirty);
-    if (dirty) {
-      $('#saveBarSummary').textContent = `+${diff.added} added · −${diff.removed} removed · ~${diff.edited} edited`;
-    }
+    if (dirty) $('#saveBarSummary').textContent = `+${diff.added} added · −${diff.removed} removed · ~${diff.edited} edited`;
 
     const last = st.prefs.lastBackupAt;
     if (last) {
@@ -197,7 +182,7 @@
       list.splice(idx, 1);
       toast(`Removed from ${listName}`);
     } else {
-      const clean = {
+      list.push({
         id: item.id,
         media_type: getMediaType(item),
         title: getTitle(item),
@@ -205,24 +190,20 @@
         release_date: item.release_date || item.first_air_date || '',
         vote_average: item.vote_average || 0,
         vote_count: item.vote_count || 0,
-        genre_ids: item.genre_ids || [],
-        runtime: item.runtime || 0
-      };
-      list.push(clean);
+        genre_ids: item.genre_ids || (item.genres ? item.genres.map(g => g.id) : []),
+        runtime: item.runtime || 0,
+        overview: (item.overview || '').slice(0, 300)
+      });
       toast(`Added to ${listName}`);
     }
-    S.touch();
-    updateChrome();
+    S.touch(); updateChrome();
   }
 
   function toggleCompare(item) {
     const key = S.canonicalKey(getMediaType(item), item.id);
     const idx = session.compareKeys.indexOf(key);
     if (idx >= 0) session.compareKeys.splice(idx, 1);
-    else {
-      if (session.compareKeys.length >= 2) session.compareKeys.shift();
-      session.compareKeys.push(key);
-    }
+    else { if (session.compareKeys.length >= 2) session.compareKeys.shift(); session.compareKeys.push(key); }
     updateChrome();
     toast(idx >= 0 ? 'Removed from Compare' : 'Added to Compare (max 2)');
   }
@@ -231,15 +212,14 @@
     const mt = getMediaType(item);
     const key = S.canonicalKey(mt, item.id);
     const st = S.getState();
-    const cache = S.getDtddCache()[key];
-    const v = computeDtddVerdict(key, cache);
+    const v = computeDtddVerdict(key, S.getDtddCache()[key]);
     const poster = item.poster_path ? `${CONFIG.IMG_BASE}${item.poster_path}` : '';
     const isWL = inList(st.watchlist, item);
     const isWD = inList(st.watched, item);
     const isSL = inList(st.prefs.shortlist, item);
 
     return `
-      <article class="card" tabindex="0" data-key="${key}">
+      <article class="card" tabindex="0" data-key="${key}" data-open-url="#/${mt}/${item.id}">
         <div class="card-poster-wrap" data-open="#/${mt}/${item.id}">
           ${poster ? `<img class="card-poster" src="${esc(poster)}" alt="${esc(getTitle(item))}" loading="lazy" />` : ''}
           <div class="card-badges">
@@ -262,8 +242,7 @@
 
   function findItemByKey(key) {
     const st = S.getState();
-    const pools = [session.catalog, st.watchlist, st.watched, st.prefs.shortlist];
-    for (const p of pools) {
+    for (const p of [session.catalog, st.watchlist, st.watched, st.prefs.shortlist]) {
       const hit = p.find(i => S.canonicalKey(getMediaType(i), i.id) === key);
       if (hit) return hit;
     }
@@ -271,21 +250,16 @@
   }
 
   function bindCards(root) {
-    $$('[data-open]', root).forEach(el => {
-      el.addEventListener('click', () => { location.hash = el.dataset.open; });
-    });
-    $$('[data-act]', root).forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const item = findItemByKey(btn.dataset.key);
-        if (!item) return;
-        if (btn.dataset.act === 'compare') toggleCompare(item);
-        else toggleInList(btn.dataset.act, item);
-        renderRoute();
-      });
-    });
+    $$('[data-open]', root).forEach(el => el.addEventListener('click', () => { location.hash = el.dataset.open; }));
+    $$('[data-act]', root).forEach(btn => btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const item = findItemByKey(btn.dataset.key);
+      if (!item) return;
+      if (btn.dataset.act === 'compare') toggleCompare(item);
+      else toggleInList(btn.dataset.act, item);
+      renderRoute();
+    }));
 
-    // Viewport/hover DTDD pre-check
     if ('IntersectionObserver' in window) {
       const io = new IntersectionObserver((entries) => {
         entries.forEach(en => {
@@ -315,8 +289,7 @@
       if (f.runtimeCap && item.runtime && Number(item.runtime) > Number(f.runtimeCap)) return false;
       if (f.language && (item.original_language || '') !== f.language) return false;
       if (f.decade) {
-        const y = Number(getYear(item));
-        const start = Number(f.decade);
+        const y = Number(getYear(item)), start = Number(f.decade);
         if (!y || y < start || y >= start + 10) return false;
       }
       if (f.minVotes && (Number(item.vote_count) || 0) < Number(f.minVotes)) return false;
@@ -328,18 +301,20 @@
   async function ensureCatalog() {
     if (session.catalog.length) return;
     try {
-      const data = await tmdbFetch('/trending');
-      const items = Array.isArray(data) ? data : (data.results || []);
+      const [trend, recent] = await Promise.all([
+        tmdbFetch('/trending'),
+        tmdbFetch('/recent').catch(() => ({ results: [] }))
+      ]);
+      const combined = [...(trend.results || trend || []), ...(recent.results || recent || [])];
       const seen = new Set();
-      session.catalog = items.filter(i => {
+      session.catalog = combined.filter(i => {
+        if (!i || !i.id) return false;
         const k = S.canonicalKey(getMediaType(i), i.id);
         if (seen.has(k)) return false;
         seen.add(k);
         return true;
       });
-    } catch {
-      session.catalog = [];
-    }
+    } catch { session.catalog = []; }
   }
 
   async function renderHome() {
@@ -348,7 +323,6 @@
     const st = S.getState();
     const filtered = applyFilters(session.catalog);
 
-    // Cross-shelf suppression
     const takeUnique = (items, n) => {
       const out = [];
       for (const i of items) {
@@ -363,10 +337,7 @@
 
     const shelfA = takeUnique(filtered, 12);
     const shelfB = takeUnique(filtered.filter(i => (Number(i.vote_average) || 0) >= 7.0), 12);
-
-    const presetsHtml = st.prefs.presets.map(p =>
-      `<button class="chip" data-preset="${esc(p.id)}">${esc(p.name)}</button>`
-    ).join('');
+    const presetsHtml = st.prefs.presets.map(p => `<button class="chip" data-preset="${esc(p.id)}">${esc(p.name)}</button>`).join('');
 
     $('#appMain').innerHTML = `
       <section class="section">
@@ -393,7 +364,7 @@
       </section>
 
       <section class="section">
-        <div class="section-header"><h2>Trending Now</h2></div>
+        <div class="section-header"><h2>Trending &amp; Recent</h2></div>
         <div class="grid">${shelfA.length ? shelfA.map(cardHtml).join('') : '<p class="muted">Connect your TMDB proxy in <code>app.js</code> or broaden your filters.</p>'}</div>
       </section>
 
@@ -426,14 +397,12 @@
       st.prefs.presets.push({ id: `p_${Date.now()}`, name: name.trim(), ...session.filters });
       S.touch(); updateChrome(); renderHome();
     });
-    $$('[data-preset]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const p = st.prefs.presets.find(x => x.id === btn.dataset.preset);
-        if (!p) return;
-        session.filters = { genre: p.genre || '', runtimeCap: p.runtimeCap || '', language: p.language || '', decade: p.decade || '', minVotes: p.minVotes || '', hideSeen: !!p.hideSeen };
-        renderHome();
-      });
-    });
+    $$('[data-preset]').forEach(btn => btn.addEventListener('click', () => {
+      const p = st.prefs.presets.find(x => x.id === btn.dataset.preset);
+      if (!p) return;
+      session.filters = { genre: p.genre || '', runtimeCap: p.runtimeCap || '', language: p.language || '', decade: p.decade || '', minVotes: p.minVotes || '', hideSeen: !!p.hideSeen };
+      renderHome();
+    }));
 
     bindCards($('#appMain'));
   }
@@ -461,7 +430,7 @@
           <h2>Pick For Us — Eliminate &amp; Narrow</h2>
           <button id="btnResetVetoes" class="btn btn-sm">Reset Vetoes</button>
         </div>
-        <p class="muted">Strictly outside your Watchlist. Ranked with deterministic rules-based scoring (genre overlap, Bayesian rating, recency, MMR diversity).</p>
+        <p class="muted">Strictly outside your Watchlist. Ranked with deterministic rules-based scoring (genre, keyword, cast, overview similarity, Bayesian rating, recency, MMR diversity).</p>
         <div class="grid grid-3">
           ${picks.length ? picks.map(p => `
             <div class="panel">
@@ -500,10 +469,7 @@
     const items = session.compareKeys.map(findItemByKey).filter(Boolean);
     $('#appMain').innerHTML = `
       <section class="section">
-        <div class="section-header">
-          <h2>Side-by-Side Compare</h2>
-          <button id="btnClearCompare" class="btn btn-sm">Clear</button>
-        </div>
+        <div class="section-header"><h2>Side-by-Side Compare</h2><button id="btnClearCompare" class="btn btn-sm">Clear</button></div>
         ${items.length < 2 ? '<p class="muted">Click <code>⇄</code> on two cards anywhere in the app to compare them side by side.</p>' : `
         <table class="table">
           <thead><tr><th>Field</th><th>${esc(getTitle(items[0]))}</th><th>${esc(getTitle(items[1]))}</th></tr></thead>
@@ -519,6 +485,31 @@
         </table>`}
       </section>`;
     $('#btnClearCompare').addEventListener('click', () => { session.compareKeys = []; updateChrome(); renderComparePage(); });
+  }
+
+  async function renderPerson(id) {
+    let person = { name: `Person #${id}`, biography: '', combined_credits: { cast: [] } };
+    try { person = await tmdbFetch(`/person?id=${id}`); } catch {}
+    const credits = ((person.combined_credits && person.combined_credits.cast) || [])
+      .filter(c => c.id && (c.media_type === 'movie' || c.media_type === 'tv'))
+      .sort((a, b) => (b.vote_count || 0) - (a.vote_count || 0))
+      .slice(0, 24);
+    session.catalog = [...credits, ...session.catalog.filter(x => !credits.some(c => c.id === x.id && getMediaType(c) === getMediaType(x)))];
+
+    $('#appMain').innerHTML = `
+      <div class="detail-hero">
+        <img class="detail-poster" src="${person.profile_path ? esc(CONFIG.IMG_BASE + person.profile_path) : ''}" alt="${esc(person.name || '')}" />
+        <div>
+          <h1 style="margin:0 0 6px">${esc(person.name || 'Person')}</h1>
+          <p class="muted">${esc(person.known_for_department || '')} ${person.birthday ? `· Born ${esc(person.birthday)}` : ''}</p>
+          <p>${esc((person.biography || 'No biography available.').slice(0, 900))}</p>
+        </div>
+      </div>
+      <section class="section">
+        <div class="section-header"><h2>Known For (${credits.length})</h2></div>
+        <div class="grid">${credits.map(cardHtml).join('')}</div>
+      </section>`;
+    bindCards($('#appMain'));
   }
 
   async function renderDetail(mediaType, id) {
@@ -539,12 +530,21 @@
     const activeServer = servers[session.currentServerIdx % servers.length];
     const embedUrl = buildEmbedUrl(activeServer, mediaType, id, resume.season, resume.episode);
 
+    // Trailer lookup from TMDB videos
+    const videos = (item.videos && item.videos.results) || [];
+    const trailer = videos.find(v => v.site === 'YouTube' && (v.type === 'Trailer' || v.type === 'Teaser'));
+
+    // Real TMDB seasons & episode count
+    const seasons = (item.seasons || []).filter(s => s.season_number >= 1);
+    const activeSeasonObj = seasons.find(s => s.season_number === Number(resume.season)) || seasons[0];
+    const epCount = activeSeasonObj && activeSeasonObj.episode_count ? activeSeasonObj.episode_count : 12;
+
+    const cast = ((item.credits && item.credits.cast) || []).slice(0, 8);
     const ratingRec = st.prefs.ratings[key] || { chelsea: '', partner: '', rewatch: false };
     const noteRec = st.prefs.notes[key] || { text: '' };
     const isWatched = inList(st.watched, item);
     const checkedEps = new Set(st.prefs.episodeChecks[key] || []);
 
-    // Franchise / collection progress
     const colParts = item.belongs_to_collection && Array.isArray(item.belongs_to_collection.parts) ? item.belongs_to_collection.parts : [];
     const colSeen = colParts.filter(p => st.watched.some(w => S.canonicalKey('movie', w.id) === S.canonicalKey('movie', p.id))).length;
 
@@ -570,16 +570,18 @@
             <button id="dBtnWD" class="btn btn-sm btn-primary">${isWatched ? '✓ Watched' : 'Mark Watched'}</button>
             <button id="dBtnSL" class="btn btn-sm">${inList(st.prefs.shortlist, item) ? '− Shortlist' : '+ Shortlist'}</button>
             <button id="dBtnCmp" class="btn btn-sm">Compare</button>
+            ${trailer ? `<button id="dBtnTrailer" class="btn btn-sm">Watch Trailer</button>` : ''}
           </div>
         </div>
       </div>
 
       <section class="panel">
-        <h3>Player</h3>
+        <h3>Player ${activeServer.tripped ? '<span class="badge badge-warn">Circuit Open</span>' : ''}</h3>
         <div class="player-controls">
-          <select id="serverSelect">${servers.map((s, i) => `<option value="${i}" ${i === session.currentServerIdx % servers.length ? 'selected' : ''}>${esc(s.name)} (rel ${s.score})</option>`).join('')}</select>
+          <select id="serverSelect">${servers.map((s, i) => `<option value="${i}" ${i === session.currentServerIdx % servers.length ? 'selected' : ''}>${esc(s.name)} (rel ${s.score}${s.tripped ? ' · tripped' : ''})</option>`).join('')}</select>
           <button id="btnSkipServer" class="btn btn-sm">Skip Server (S)</button>
           <button id="btnMarkServerOk" class="btn btn-sm">Works ✓</button>
+          <button id="btnForceServer" class="btn btn-sm">${session.forceServerId === activeServer.id ? 'Clear Force' : 'Force Override'}</button>
           <input id="watchSiteInput" type="text" placeholder="Manual domain override" value="${esc(st.watchSite)}" style="padding:5px 8px;border-radius:6px;border:1px solid var(--border);min-width:190px" />
           <a id="btnOpenExt" class="btn btn-sm" href="${esc(embedUrl)}" target="_blank" rel="noopener">Open Tab ↗</a>
           <button id="btnCopyEmbed" class="btn btn-sm">Copy URL</button>
@@ -603,14 +605,14 @@
       ${mediaType === 'tv' ? `
       <section class="panel">
         <div class="section-header">
-          <h3>Episode Watch Checklist</h3>
+          <h3>Episode Watch Checklist (Season ${resume.season} · ${epCount} eps)</h3>
           <div style="display:flex;gap:6px">
             <button id="btnNextEp" class="btn btn-sm btn-primary">Next Unwatched</button>
             <button id="btnRandEp" class="btn btn-sm">Random Episode</button>
           </div>
         </div>
         <div class="episode-grid">
-          ${Array.from({ length: 12 }, (_, idx) => {
+          ${Array.from({ length: epCount }, (_, idx) => {
             const ep = idx + 1;
             const epKey = `${resume.season}:${ep}`;
             const done = checkedEps.has(epKey);
@@ -618,6 +620,19 @@
               <input type="checkbox" data-ep="${epKey}" ${done ? 'checked' : ''} /> S${resume.season}E${ep}
             </label>`;
           }).join('')}
+        </div>
+      </section>` : ''}
+
+      ${cast.length ? `
+      <section class="panel">
+        <h3>Top Cast</h3>
+        <div class="cast-grid">
+          ${cast.map(c => `
+            <div class="cast-card" data-person="${c.id}">
+              <img src="${c.profile_path ? esc(CONFIG.IMG_BASE + c.profile_path) : ''}" alt="${esc(c.name)}" loading="lazy" />
+              <div style="font-weight:700;margin-top:4px">${esc(c.name)}</div>
+              <div class="muted" style="font-size:.76rem">${esc(c.character || '')}</div>
+            </div>`).join('')}
         </div>
       </section>` : ''}
 
@@ -649,32 +664,43 @@
     $('#dBtnWD').addEventListener('click', () => { toggleInList('watched', item); renderDetail(mediaType, id); });
     $('#dBtnSL').addEventListener('click', () => { toggleInList('shortlist', item); renderDetail(mediaType, id); });
     $('#dBtnCmp').addEventListener('click', () => toggleCompare(item));
+    if (trailer && $('#dBtnTrailer')) {
+      $('#dBtnTrailer').addEventListener('click', () => {
+        $('#modalTitle').textContent = `${getTitle(item)} — Trailer`;
+        $('#modalBody').innerHTML = `<div class="player-wrap"><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(trailer.key)}" allowfullscreen></iframe></div>`;
+        $('#modalFooter').innerHTML = `<button class="btn btn-sm" id="tClose">Close</button>`;
+        $('#modalBackdrop').classList.remove('hidden');
+        $('#tClose').addEventListener('click', () => { $('#modalBody').innerHTML = ''; $('#modalBackdrop').classList.add('hidden'); });
+      });
+    }
 
+    $$('[data-person]').forEach(el => el.addEventListener('click', () => { location.hash = `#/person/${el.dataset.person}`; }));
     $$('[data-safety]').forEach(b => b.addEventListener('click', () => {
       if (b.dataset.safety) st.prefs.safetyOverrides[key] = b.dataset.safety;
       else delete st.prefs.safetyOverrides[key];
       S.touch(); updateChrome(); renderDetail(mediaType, id);
     }));
 
-    $('#serverSelect').addEventListener('change', (e) => {
-      session.currentServerIdx = Number(e.target.value);
-      renderDetail(mediaType, id);
-    });
+    $('#serverSelect').addEventListener('change', (e) => { session.currentServerIdx = Number(e.target.value); renderDetail(mediaType, id); });
     $('#btnSkipServer').addEventListener('click', () => {
-      S.recordServerOutcome(activeServer.id, false);
+      const h = S.recordServerOutcome(activeServer.id, false, 'user_skip');
+      if (h.fails >= 3) session.circuitOpen.add(activeServer.id);
       session.currentServerIdx++;
-      toast(`Skipped ${activeServer.name}`);
+      toast(`Skipped ${activeServer.name}${h.fails >= 3 ? ' (circuit opened)' : ''}`);
       renderDetail(mediaType, id);
     });
     $('#btnMarkServerOk').addEventListener('click', () => {
-      S.recordServerOutcome(activeServer.id, true);
+      S.recordServerOutcome(activeServer.id, true, 'ok');
+      session.circuitOpen.delete(activeServer.id);
       toast(`Recorded success for ${activeServer.name}`);
       renderDetail(mediaType, id);
     });
-    $('#watchSiteInput').addEventListener('change', (e) => {
-      st.watchSite = e.target.value.trim();
-      S.touch(); updateChrome(); renderDetail(mediaType, id);
+    $('#btnForceServer').addEventListener('click', () => {
+      session.forceServerId = session.forceServerId === activeServer.id ? null : activeServer.id;
+      toast(session.forceServerId ? `Forced ${activeServer.name}` : 'Cleared server force');
+      renderDetail(mediaType, id);
     });
+    $('#watchSiteInput').addEventListener('change', (e) => { st.watchSite = e.target.value.trim(); S.touch(); updateChrome(); renderDetail(mediaType, id); });
     $('#btnCopyEmbed').addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(embedUrl); toast('Embed URL copied'); } catch { toast('Copy failed'); }
     });
@@ -685,46 +711,41 @@
         episode: $('#resEp') ? Number($('#resEp').value) || 1 : 1,
         note: $('#resNote').value.trim()
       };
-      S.touch(); updateChrome(); toast('Resume memory updated in draft');
+      S.touch(); updateChrome(); renderDetail(mediaType, id);
     });
 
     if (mediaType === 'tv') {
       $$('[data-ep]').forEach(cb => cb.addEventListener('change', () => {
         const list = new Set(st.prefs.episodeChecks[key] || []);
-        if (cb.checked) list.add(cb.dataset.ep);
-        else list.delete(cb.dataset.ep);
+        if (cb.checked) list.add(cb.dataset.ep); else list.delete(cb.dataset.ep);
         st.prefs.episodeChecks[key] = [...list];
         S.touch(); updateChrome();
         if (cb.checked) {
           const [s, e] = cb.dataset.ep.split(':').map(Number);
-          if (e < 12 && confirm(`Up Next: Jump to S${s}E${e + 1}?`)) {
+          if (e < epCount && confirm(`Up Next: Jump to S${s}E${e + 1}?`)) {
             st.resume[key] = { ...resume, season: s, episode: e + 1 };
             S.touch(); renderDetail(mediaType, id);
           }
         }
       }));
       $('#btnNextEp').addEventListener('click', () => {
-        for (let ep = 1; ep <= 12; ep++) {
+        for (let ep = 1; ep <= epCount; ep++) {
           if (!checkedEps.has(`${resume.season}:${ep}`)) {
             st.resume[key] = { ...resume, episode: ep };
             S.touch(); renderDetail(mediaType, id); return;
           }
         }
-        toast('All listed episodes checked!');
+        toast('All episodes in this season are checked!');
       });
       $('#btnRandEp').addEventListener('click', () => {
-        const ep = 1 + Math.floor(Math.random() * 12);
+        const ep = 1 + Math.floor(Math.random() * epCount);
         st.resume[key] = { ...resume, episode: ep };
         S.touch(); renderDetail(mediaType, id);
       });
     }
 
     $('#btnSaveRatings').addEventListener('click', () => {
-      st.prefs.ratings[key] = {
-        chelsea: $('#rateChelsea').value,
-        partner: $('#ratePartner').value,
-        rewatch: $('#rateRewatch').checked
-      };
+      st.prefs.ratings[key] = { chelsea: $('#rateChelsea').value, partner: $('#ratePartner').value, rewatch: $('#rateRewatch').checked };
       S.touch(); updateChrome(); toast('Ratings saved to draft');
     });
     $('#btnToggleNote').addEventListener('click', () => $('#noteWrap').classList.toggle('hidden'));
@@ -795,9 +816,7 @@
   function openDiffModal() {
     const diff = S.getDiff();
     $('#modalTitle').textContent = 'Draft Diff Preview';
-    $('#modalBody').innerHTML = diff.lines.length
-      ? `<ul>${diff.lines.map(l => `<li><code>${esc(l)}</code></li>`).join('')}</ul>`
-      : '<p class="muted">No unsaved changes.</p>';
+    $('#modalBody').innerHTML = diff.lines.length ? `<ul>${diff.lines.map(l => `<li><code>${esc(l)}</code></li>`).join('')}</ul>` : '<p class="muted">No unsaved changes.</p>';
     $('#modalFooter').innerHTML = `<button class="btn btn-sm" id="mClose">Close</button>`;
     $('#modalBackdrop').classList.remove('hidden');
     $('#mClose').addEventListener('click', () => $('#modalBackdrop').classList.add('hidden'));
@@ -808,6 +827,8 @@
     const h = location.hash || '#/';
     const m = h.match(/^#\/(movie|tv)\/(\d+)/);
     if (m) return renderDetail(m[1], m[2]);
+    const p = h.match(/^#\/person\/(\d+)/);
+    if (p) return renderPerson(p[1]);
     if (h === '#/watchlist') return renderListPage('Watchlist', S.getState().watchlist, 'Your Watchlist is empty.');
     if (h === '#/watched') return renderListPage('Watched', S.getState().watched, 'Nothing marked watched yet.');
     if (h === '#/shortlist') return renderListPage("Tonight's Shortlist", S.getState().prefs.shortlist, 'Add contenders with + SL for quick narrowing tonight.');
@@ -825,10 +846,7 @@
     if (!hist.length) { histMenu.classList.add('hidden'); return; }
     histMenu.innerHTML = hist.slice(0, 6).map(q => `<div class="dropdown-item" data-q="${esc(q)}">${esc(q)}</div>`).join('');
     histMenu.classList.remove('hidden');
-    $$('[data-q]', histMenu).forEach(el => el.addEventListener('mousedown', () => {
-      searchInput.value = el.dataset.q;
-      runSearch(el.dataset.q);
-    }));
+    $$('[data-q]', histMenu).forEach(el => el.addEventListener('mousedown', () => { searchInput.value = el.dataset.q; runSearch(el.dataset.q); }));
   }
   async function runSearch(q) {
     q = q.trim();
@@ -843,7 +861,7 @@
 
     try {
       const data = await tmdbFetch(`/search?q=${encodeURIComponent(q)}`);
-      const results = Array.isArray(data) ? data : (data.results || []);
+      const results = (Array.isArray(data) ? data : (data.results || [])).filter(r => r.media_type !== 'person');
       session.catalog = [...results, ...session.catalog.filter(c => !results.some(r => r.id === c.id && getMediaType(r) === getMediaType(c)))];
       renderListPage(`Search: "${q}"`, results, 'No matches found.');
     } catch {
@@ -855,22 +873,18 @@
   searchInput.addEventListener('blur', () => setTimeout(() => histMenu.classList.add('hidden'), 150));
   searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') runSearch(searchInput.value); });
 
-  // Nav & save bar
-  $$('[data-nav]').forEach(btn => btn.addEventListener('click', () => {
-    const n = btn.dataset.nav;
-    location.hash = n === 'home' ? '#/' : `#/${n}`;
-  }));
+  $$('[data-nav]').forEach(btn => btn.addEventListener('click', () => { location.hash = btn.dataset.nav === 'home' ? '#/' : `#/${btn.dataset.nav}`; }));
   $('#btnDiffPreview').addEventListener('click', openDiffModal);
   $('#btnSaveDraft').addEventListener('click', () => { S.save('Manual save'); updateChrome(); toast('Changes saved to localStorage'); });
   $('#btnDiscardDraft').addEventListener('click', () => { S.discard(); updateChrome(); renderRoute(); toast('Draft changes discarded'); });
-  $('#modalClose').addEventListener('click', () => $('#modalBackdrop').classList.add('hidden'));
+  $('#modalClose').addEventListener('click', () => { $('#modalBody').innerHTML = ''; $('#modalBackdrop').classList.add('hidden'); });
 
-  // Command bar & keyboard shortcuts
+  // Command bar + keyboard navigation (arrows/Enter on cards)
   const commands = [
     { label: 'Go: Discover', run: () => { location.hash = '#/'; } },
     { label: 'Go: Watchlist', run: () => { location.hash = '#/watchlist'; } },
     { label: 'Go: Watched', run: () => { location.hash = '#/watched'; } },
-    { label: 'Go: Tonight's Shortlist', run: () => { location.hash = '#/shortlist'; } },
+    { label: "Go: Tonight's Shortlist", run: () => { location.hash = '#/shortlist'; } },
     { label: 'Go: Pick For Us', run: () => { location.hash = '#/pick'; } },
     { label: 'Go: Compare', run: () => { location.hash = '#/compare'; } },
     { label: 'Go: Safety & Backup', run: () => { location.hash = '#/settings'; } },
@@ -879,10 +893,7 @@
   function renderCmds(filter = '') {
     const hits = commands.filter(c => c.label.toLowerCase().includes(filter.toLowerCase()));
     $('#cmdResults').innerHTML = hits.map((c, i) => `<div class="dropdown-item" data-cmd="${i}">${esc(c.label)}</div>`).join('');
-    $$('[data-cmd]').forEach((el, i) => el.addEventListener('click', () => {
-      $('#cmdBarBackdrop').classList.add('hidden');
-      hits[i].run();
-    }));
+    $$('[data-cmd]').forEach((el, i) => el.addEventListener('click', () => { $('#cmdBarBackdrop').classList.add('hidden'); hits[i].run(); }));
   }
   $('#cmdInput').addEventListener('input', (e) => renderCmds(e.target.value));
 
@@ -898,14 +909,24 @@
       return;
     }
     if (e.key === 'Escape') {
+      $('#modalBody').innerHTML = '';
       $('#modalBackdrop').classList.add('hidden');
       $('#cmdBarBackdrop').classList.add('hidden');
       histMenu.classList.add('hidden');
       return;
     }
     if (typing) return;
-    if (e.key === '/') { e.preventDefault(); searchInput.focus(); }
-    if (e.key.toLowerCase() === 's' && $('#btnSkipServer')) { $('#btnSkipServer').click(); }
+    if (e.key === '/') { e.preventDefault(); searchInput.focus(); return; }
+    if (e.key.toLowerCase() === 's' && $('#btnSkipServer')) { $('#btnSkipServer').click(); return; }
+
+    // Arrow / Enter navigation across cards
+    const cards = $$('.card');
+    if (cards.length && (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Enter')) {
+      const idx = cards.indexOf(document.activeElement);
+      if (e.key === 'ArrowRight') { e.preventDefault(); cards[(idx + 1) % cards.length].focus(); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); cards[(idx - 1 + cards.length) % cards.length].focus(); }
+      else if (e.key === 'Enter' && idx >= 0 && cards[idx].dataset.openUrl) { location.hash = cards[idx].dataset.openUrl; }
+    }
   });
 
   window.addEventListener('hashchange', renderRoute);

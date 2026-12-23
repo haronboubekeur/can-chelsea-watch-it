@@ -108,6 +108,13 @@ code { background: var(--surface-alt); padding: 1px 5px; border-radius: 4px; fon
   grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
 }
 .grid-3 { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.cast-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.cast-card {
+  background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+  padding: 8px; text-align: center; cursor: pointer; font-size: 0.84rem;
+}
+.cast-card img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 7px; background: var(--surface-alt); }
+
 .card {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   overflow: hidden; box-shadow: var(--shadow); display: flex; flex-direction: column;
@@ -156,7 +163,7 @@ code { background: var(--surface-alt); padding: 1px 5px; border-radius: 4px; fon
 .table th, .table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .table th { background: var(--surface-alt); font-weight: 700; }
 
-.episode-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.episode-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 8px; }
 .ep-item {
   display: flex; align-items: center; gap: 8px; padding: 7px 9px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 0.84rem;
@@ -169,7 +176,7 @@ code { background: var(--surface-alt); padding: 1px 5px; border-radius: 4px; fon
   display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 100;
 }
 .modal-card {
-  width: min(680px, 100%); max-height: 85vh; overflow-y: auto;
+  width: min(720px, 100%); max-height: 85vh; overflow-y: auto;
   background: var(--surface); border-radius: var(--radius); padding: 16px; box-shadow: 0 12px 32px rgba(0,0,0,0.2);
 }
 .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }

@@ -14,13 +14,7 @@ window.CCWIStorage = (function () {
     serverHealth: 'ccwi_v2_server_health'
   };
 
-  const DEFAULT_SPECIES = {
-    dogs: true,
-    cats: true,
-    horses: true,
-    wildlife: true,
-    other: true
-  };
+  const DEFAULT_SPECIES = { dogs: true, cats: true, horses: true, wildlife: true, other: true };
 
   const DEFAULT_PREFS = {
     species: { ...DEFAULT_SPECIES },
@@ -30,10 +24,10 @@ window.CCWIStorage = (function () {
       { id: 'horror-hv', name: 'High-Vote Horror', genre: 27, minVotes: 500, hideSeen: true, language: '' }
     ],
     searchHistory: [],
-    safetyOverrides: {}, // { [key]: 'vetted_safe' | 'skip' }
-    episodeChecks: {},   // { [tvKey]: ['1:1', '1:2'] }
-    notes: {},           // { [key]: { text, updatedAt } }
-    ratings: {},         // { [key]: { chelsea: null, partner: null, rewatch: false } }
+    safetyOverrides: {},
+    episodeChecks: {},
+    notes: {},
+    ratings: {},
     lastBackupAt: null
   };
 
@@ -46,14 +40,10 @@ window.CCWIStorage = (function () {
     try {
       const parsed = JSON.parse(raw);
       return parsed == null ? fallback : parsed;
-    } catch {
-      return fallback;
-    }
+    } catch { return fallback; }
   }
 
-  function clone(obj) {
-    return JSON.parse(JSON.stringify(obj));
-  }
+  function clone(obj) { return JSON.parse(JSON.stringify(obj)); }
 
   function readPersistedState() {
     const prefsRaw = safeParse(localStorage.getItem(KEYS.prefs), {});
@@ -90,26 +80,19 @@ window.CCWIStorage = (function () {
     currD.forEach((v, k) => { if (!baseD.has(k)) { added++; lines.push(`+ Watched: ${v.title || v.name || k}`); } });
     baseD.forEach((v, k) => { if (!currD.has(k)) { removed++; lines.push(`− Watched: ${v.title || v.name || k}`); } });
 
-    if (JSON.stringify(base.prefs.species) !== JSON.stringify(current.prefs.species)) {
-      edited++; lines.push('~ Updated per-species sensitivity toggles');
-    }
-    if (JSON.stringify(base.prefs.safetyOverrides) !== JSON.stringify(current.prefs.safetyOverrides)) {
-      edited++; lines.push('~ Updated manual safety overrides');
-    }
-    if (JSON.stringify(base.prefs.ratings) !== JSON.stringify(current.prefs.ratings)) {
-      edited++; lines.push('~ Updated ratings / rewatch flags');
-    }
-    if (JSON.stringify(base.prefs.notes) !== JSON.stringify(current.prefs.notes)) {
-      edited++; lines.push('~ Updated personal notes');
-    }
-    if (JSON.stringify(base.prefs.episodeChecks) !== JSON.stringify(current.prefs.episodeChecks)) {
-      edited++; lines.push('~ Updated episode watch checklist');
-    }
-    if (JSON.stringify(base.prefs.shortlist) !== JSON.stringify(current.prefs.shortlist)) {
-      edited++; lines.push('~ Updated Tonight's Shortlist');
-    }
-    if (JSON.stringify(base.prefs.presets) !== JSON.stringify(current.prefs.presets)) {
-      edited++; lines.push('~ Updated saved filter presets');
+    const checks = [
+      ['species', 'Updated per-species sensitivity toggles'],
+      ['safetyOverrides', 'Updated manual safety overrides'],
+      ['ratings', 'Updated ratings / rewatch flags'],
+      ['notes', 'Updated personal notes'],
+      ['episodeChecks', 'Updated episode watch checklist'],
+      ['shortlist', "Updated Tonight's Shortlist"],
+      ['presets', 'Updated saved filter presets']
+    ];
+    for (const [field, msg] of checks) {
+      if (JSON.stringify(base.prefs[field]) !== JSON.stringify(current.prefs[field])) {
+        edited++; lines.push(`~ ${msg}`);
+      }
     }
     if (base.watchSite !== current.watchSite) {
       edited++; lines.push(`~ Watch site override: ${current.watchSite || '(default)'}`);
@@ -117,7 +100,6 @@ window.CCWIStorage = (function () {
     if (JSON.stringify(base.resume) !== JSON.stringify(current.resume)) {
       edited++; lines.push('~ Updated resume memory');
     }
-
     return { added, removed, edited, total: added + removed + edited, lines };
   }
 
@@ -127,18 +109,11 @@ window.CCWIStorage = (function () {
     return diff;
   }
 
-  function getSnapshots() {
-    return safeParse(localStorage.getItem(KEYS.snapshots), []);
-  }
+  function getSnapshots() { return safeParse(localStorage.getItem(KEYS.snapshots), []); }
 
   function pushSnapshot(state, label) {
     const list = getSnapshots();
-    list.unshift({
-      id: `snap_${Date.now()}`,
-      ts: new Date().toISOString(),
-      label: label || 'Manual save',
-      state: clone(state)
-    });
+    list.unshift({ id: `snap_${Date.now()}`, ts: new Date().toISOString(), label: label || 'Manual save', state: clone(state) });
     localStorage.setItem(KEYS.snapshots, JSON.stringify(list.slice(0, 5)));
   }
 
@@ -155,10 +130,7 @@ window.CCWIStorage = (function () {
     return true;
   }
 
-  function discardDraft() {
-    draft = clone(committed);
-    dirty = false;
-  }
+  function discardDraft() { draft = clone(committed); dirty = false; }
 
   function rollbackSnapshot(snapshotId) {
     const snap = getSnapshots().find(s => s.id === snapshotId);
@@ -173,19 +145,15 @@ window.CCWIStorage = (function () {
     if (!Array.isArray(data.watchlist) || !Array.isArray(data.watched)) {
       return { ok: false, error: 'Missing watchlist or watched array.' };
     }
-    const checkItem = i => i && (Number.isFinite(Number(i.id)) && (i.media_type === 'movie' || i.media_type === 'tv'));
-    if (!data.watchlist.every(checkItem) || !data.watched.every(checkItem)) {
+    const okItem = i => i && Number.isFinite(Number(i.id)) && (i.media_type === 'movie' || i.media_type === 'tv');
+    if (!data.watchlist.every(okItem) || !data.watched.every(okItem)) {
       return { ok: false, error: 'One or more entries are missing valid id or media_type.' };
     }
     return { ok: true };
   }
 
   function exportJSON() {
-    const payload = {
-      schema: 'ccwi_v2',
-      exportedAt: new Date().toISOString(),
-      ...clone(committed)
-    };
+    const payload = { schema: 'ccwi_v2', exportedAt: new Date().toISOString(), ...clone(committed) };
     committed.prefs.lastBackupAt = payload.exportedAt;
     draft.prefs.lastBackupAt = payload.exportedAt;
     localStorage.setItem(KEYS.prefs, JSON.stringify(committed.prefs));
@@ -227,57 +195,39 @@ window.CCWIStorage = (function () {
     return { ok: true, diff: computeDiff(committed, draft) };
   }
 
-  // DTDD cache helpers
-  function getDtddCache() {
-    return safeParse(localStorage.getItem(KEYS.dtddCache), {});
-  }
+  function getDtddCache() { return safeParse(localStorage.getItem(KEYS.dtddCache), {}); }
   function setDtddCacheEntry(key, entry) {
     const cache = getDtddCache();
     cache[key] = { ...entry, cachedAt: Date.now() };
     localStorage.setItem(KEYS.dtddCache, JSON.stringify(cache));
   }
 
-  // EWMA server reliability tracking
-  function getServerHealth() {
-    return safeParse(localStorage.getItem(KEYS.serverHealth), {});
-  }
-  function recordServerOutcome(serverId, ok, alpha = 0.3) {
+  // EWMA server reliability + failure category counts
+  function getServerHealth() { return safeParse(localStorage.getItem(KEYS.serverHealth), {}); }
+  function recordServerOutcome(serverId, ok, reason = ok ? 'ok' : 'skip', alpha = 0.3) {
     const health = getServerHealth();
-    const prev = health[serverId] || { score: 0.75, fails: 0, lastFailAt: 0 };
+    const prev = health[serverId] || { score: 0.75, fails: 0, lastFailAt: 0, reasons: {} };
     const sample = ok ? 1 : 0;
     const score = alpha * sample + (1 - alpha) * prev.score;
+    const reasons = { ...(prev.reasons || {}) };
+    reasons[reason] = (reasons[reason] || 0) + 1;
     health[serverId] = {
       score: Number(score.toFixed(3)),
       fails: ok ? 0 : prev.fails + 1,
-      lastFailAt: ok ? prev.lastFailAt : Date.now()
+      lastFailAt: ok ? prev.lastFailAt : Date.now(),
+      reasons
     };
     localStorage.setItem(KEYS.serverHealth, JSON.stringify(health));
     return health[serverId];
   }
 
   window.addEventListener('beforeunload', (e) => {
-    if (dirty) {
-      e.preventDefault();
-      e.returnValue = '';
-    }
+    if (dirty) { e.preventDefault(); e.returnValue = ''; }
   });
 
   return {
-    KEYS,
-    canonicalKey,
-    getState: () => draft,
-    isDirty: () => dirty,
-    getDiff: () => computeDiff(committed, draft),
-    touch: refreshDirty,
-    save: commitDraft,
-    discard: discardDraft,
-    getSnapshots,
-    rollbackSnapshot,
-    exportJSON,
-    importJSON,
-    getDtddCache,
-    setDtddCacheEntry,
-    getServerHealth,
-    recordServerOutcome
+    KEYS, canonicalKey, getState: () => draft, isDirty: () => dirty, getDiff: () => computeDiff(committed, draft),
+    touch: refreshDirty, save: commitDraft, discard: discardDraft, getSnapshots, rollbackSnapshot,
+    exportJSON, importJSON, getDtddCache, setDtddCacheEntry, getServerHealth, recordServerOutcome
   };
 })();
