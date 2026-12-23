@@ -282,6 +282,9 @@ body.compact-grid .row-scroll{grid-auto-columns:138px;gap:10px}
 .pet-warn-banner.danger{background:rgba(225,29,72,.12);border:2px solid #e11d48;color:#9f1239}
 .pet-warn-banner.safe{background:rgba(16,185,129,.12);border:2px solid #10b981;color:#065f46}
 .pet-warn-banner.unknown{background:rgba(245,158,11,.10);border:1.5px dashed #f59e0b;color:#92400e}
+[data-theme="darkmode"] .pet-warn-banner.danger{color:#fecdd3}
+[data-theme="darkmode"] .pet-warn-banner.safe{color:#a7f3d0}
+[data-theme="darkmode"] .pet-warn-banner.unknown{color:#fde68a}
 .pet-warn-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:900}
 .pet-warn-tags{display:flex;gap:6px;flex-wrap:wrap}
 .pet-tag{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:99px;font-size:11.5px;font-weight:800;background:#fff;border:1px solid rgba(225,29,72,.35);color:#be123c}
@@ -367,7 +370,6 @@ body.compact-grid .row-scroll{grid-auto-columns:138px;gap:10px}
 </header>
 
 <main class="wrap">
-  <!-- BROWSE / FOR YOU VIEW -->
   <section id="viewBrowse">
     <div id="hero" class="hero" hidden>
       <div id="heroBg" class="hero-bg"></div>
@@ -414,7 +416,6 @@ body.compact-grid .row-scroll{grid-auto-columns:138px;gap:10px}
     <div id="browseContent"></div>
   </section>
 
-  <!-- MY LIST / WATCHED VIEW -->
   <section id="viewSaved" hidden>
     <div id="savedStatsStrip" class="stats-strip"></div>
     <div class="bar">
@@ -441,7 +442,6 @@ body.compact-grid .row-scroll{grid-auto-columns:138px;gap:10px}
     <div id="savedEmpty" class="empty" hidden>No titles here yet. Explore For You or search above to add movies and shows!</div>
   </section>
 
-  <!-- COLLECTIONS VIEW -->
   <section id="viewCols" hidden>
     <div class="bar">
       <h2 style="margin:0;font-size:21px;font-weight:900">Collections</h2>
@@ -461,7 +461,6 @@ body.compact-grid .row-scroll{grid-auto-columns:138px;gap:10px}
     </div>
   </section>
 
-  <!-- DEDICATED FULL-PAGE DETAIL VIEW -->
   <section id="viewDetail" class="detail-page" hidden>
     <div class="dp-back-bar">
       <button type="button" id="dpBackBtn" class="btn-soft">← Back</button>
@@ -486,7 +485,6 @@ body.compact-grid .row-scroll{grid-auto-columns:138px;gap:10px}
 
     <div class="dp-grid">
       <div style="display:grid;gap:20px">
-        <!-- TV SHOW AUTO SEASONS & EPISODES (Hidden for Movies) -->
         <div id="dpSeasonsPanel" class="dp-panel" hidden>
           <div class="dp-sec-title">
             <span>📺 Seasons &amp; Episodes</span>
@@ -515,7 +513,6 @@ body.compact-grid .row-scroll{grid-auto-columns:138px;gap:10px}
         </div>
       </div>
 
-      <!-- RIGHT SIDEBAR -->
       <div style="display:grid;gap:20px">
         <div id="dpSavedPanel" class="dp-panel" hidden>
           <h3 class="dp-sec-title">Your Rating &amp; Notes</h3>
@@ -638,12 +635,29 @@ var CONFIG = {
   }
 };
 
+function esc(v){
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+function safeUrl(u){
+  var s = String(u || '').trim();
+  return /^https?:\/\//i.test(s) ? s : '#';
+}
+function countTruthy(map){
+  if (!map || typeof map !== 'object') return 0;
+  return Object.keys(map).filter(function(k){ return !!map[k]; }).length;
+}
+
 var store = (function(){
   var cache = {}, dis = [], onItems = function(){}, onDis = function(){};
   var fb = CONFIG.FIREBASE;
   var mode = (CONFIG.BACKEND === 'firebase' && fb.apiKey && fb.projectId) ? 'firebase' : 'local';
   var room = CONFIG.ROOM || 'ccwi-chelsea';
-  var unsubItems = null, unsubDis = null, fbLoaded = false, onFailCb = null;
+  var unsubItems = null, unsubDis = null, fbLoaded = false, onFailCb = null, fellBack = false;
 
   function lsGet(k, d){ try { return JSON.parse(localStorage.getItem(k)) || d; } catch(e){ return d; } }
   function lsSet(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
@@ -657,6 +671,18 @@ var store = (function(){
     return new Promise(function(res, rej){
       var el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = rej; document.head.appendChild(el);
     });
+  }
+  function cleanupFire(){
+    if (unsubItems) { try { unsubItems(); } catch(e){} unsubItems = null; }
+    if (unsubDis) { try { unsubDis(); } catch(e){} unsubDis = null; }
+  }
+  function fallbackToLocal(){
+    if (fellBack) return Promise.resolve();
+    fellBack = true;
+    cleanupFire();
+    impl = local;
+    if (onFailCb) onFailCb();
+    return local.start();
   }
   var local = {
     start: function(){
@@ -677,14 +703,13 @@ var store = (function(){
         var root = firebase.firestore().collection('lists').doc(room);
         fire.items = root.collection('items');
         fire.dis = root.collection('dismissed');
-        if (unsubItems) unsubItems();
-        if (unsubDis) unsubDis();
+        cleanupFire();
         unsubItems = fire.items.onSnapshot(function(snap){
           cache = {}; snap.docs.forEach(function(d){ cache[d.id] = d.data(); }); emit();
-        });
+        }, function(){ fallbackToLocal(); });
         unsubDis = fire.dis.onSnapshot(function(snap){
           dis = snap.docs.map(function(d){ return String(d.data().title || ''); }); emit();
-        });
+        }, function(){ fallbackToLocal(); });
       });
     },
     set: function(id, d){ return fire.items.doc(id).set(d); },
@@ -696,7 +721,7 @@ var store = (function(){
   return {
     start: function(a, b, onFail){
       onItems = a; onDis = b; onFailCb = onFail || null;
-      return impl.start().catch(function(){ impl = local; if (onFailCb) onFailCb(); return local.start(); });
+      return impl.start().catch(function(){ return fallbackToLocal(); });
     },
     set: function(id, d){ return impl.set(id, d); },
     update: function(id, p){ return impl.update(id, p); },
@@ -801,7 +826,7 @@ var store = (function(){
   function countWatchedEps(saved){
     if (!saved || !isTv(saved)) return 0;
     if (saved.watchedEps && typeof saved.watchedEps === 'object') {
-      return Object.keys(saved.watchedEps).filter(function(k){ return !!saved.watchedEps[k]; }).length;
+      return countTruthy(saved.watchedEps);
     }
     return Number(saved.epWatched) || 0;
   }
@@ -813,7 +838,7 @@ var store = (function(){
 
   function addItem(x, extra){
     var existing = findSaved(x);
-    if (existing) { return existing; }
+    if (existing) return existing;
     var id = 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     var d = Object.assign({
       title: x.title, kind: x.kind || 'movie', year: x.year || null,
@@ -897,10 +922,10 @@ var store = (function(){
 
     var pw = document.createElement('div'); pw.className = 'poster-wrap';
     if (data.poster) {
-      var img = document.createElement('img'); img.src = 'https://image.tmdb.org/t/p/w342' + data.poster;
-      img.alt = data.title; img.loading = 'lazy'; pw.appendChild(img);
+      var img = document.createElement('img'); img.src = 'https://image.tmdb.org/t/p/w342' + encodeURIComponent(data.poster).replace(/%2F/g, '/');
+      img.alt = data.title || ''; img.loading = 'lazy'; pw.appendChild(img);
     } else {
-      var fb = document.createElement('div'); fb.className = 'poster-fallback'; fb.textContent = data.title; pw.appendChild(fb);
+      var fb = document.createElement('div'); fb.className = 'poster-fallback'; fb.textContent = data.title || ''; pw.appendChild(fb);
     }
 
     var tl = document.createElement('div'); tl.className = 'tag-tl';
@@ -926,21 +951,20 @@ var store = (function(){
       var wCount = countWatchedEps(saved), tot = Number(saved.epTotal) || 0;
       if (wCount > 0 && tot > 0) {
         var cp = document.createElement('div'); cp.className = 'card-prog';
-        cp.innerHTML = '<div style="width:' + Math.min(100, Math.round((wCount / tot) * 100)) + '%"></div>';
-        pw.appendChild(cp);
+        var bar = document.createElement('div');
+        bar.style.width = Math.min(100, Math.round((wCount / tot) * 100)) + '%';
+        cp.appendChild(bar); pw.appendChild(cp);
       }
     }
 
     var body = document.createElement('div'); body.className = 'pcard-body';
-    var title = document.createElement('div'); title.className = 'pcard-title'; title.textContent = data.title;
+    var title = document.createElement('div'); title.className = 'pcard-title'; title.textContent = data.title || '';
     var sub = document.createElement('div'); sub.className = 'pcard-sub';
-    var rightTxt = '';
-    if (showFlag && saved && saved.epTotal) {
-      rightTxt = countWatchedEps(saved) + '/' + saved.epTotal + ' ep';
-    } else if (saved && saved.stream) {
-      rightTxt = saved.stream;
-    }
-    sub.innerHTML = '<span>' + (data.year || '') + '</span><span style="color:var(--accent-strong)">' + rightTxt + '</span>';
+    var leftSp = document.createElement('span'); leftSp.textContent = data.year || '';
+    var rightSp = document.createElement('span'); rightSp.style.color = 'var(--accent-strong)';
+    if (showFlag && saved && saved.epTotal) rightSp.textContent = countWatchedEps(saved) + '/' + saved.epTotal + ' ep';
+    else if (saved && saved.stream) rightSp.textContent = saved.stream;
+    sub.appendChild(leftSp); sub.appendChild(rightSp);
     body.appendChild(title); body.appendChild(sub);
 
     var wBtn = document.createElement('button');
@@ -960,7 +984,7 @@ var store = (function(){
     $('hero').hidden = false;
     var h = heroList[heroIdx % heroList.length], saved = findSaved(h);
     $('heroBg').style.backgroundImage = h.backdrop ? 'url(https://image.tmdb.org/t/p/w1280' + h.backdrop + ')' : 'none';
-    $('heroTitle').textContent = h.title;
+    $('heroTitle').textContent = h.title || '';
     $('heroMeta').textContent = (isTv(h) ? 'TV Series' : 'Movie') + (h.year ? ' • ' + h.year : '') + (h.vote ? ' • ★ ' + h.vote : '');
     $('heroDesc').textContent = h.blurb || '';
     $('heroAddBtn').textContent = saved ? '✓ In Watchlist' : '+ Add to Watchlist';
@@ -1013,9 +1037,11 @@ var store = (function(){
       return;
     }
     var barsHtml = gBreak.length ? '<div class="genre-bars">' + gBreak.map(function(g){
-      return '<div class="gbar"><div style="display:flex;justify-content:space-between"><span>' + g.name + '</span><span>' + g.pct + '%</span></div><div class="gbar-track"><div class="gbar-fill" style="width:' + g.pct + '%"></div></div></div>';
+      var pct = Math.max(0, Math.min(100, Number(g.pct) || 0));
+      return '<div class="gbar"><div style="display:flex;justify-content:space-between"><span>' + esc(g.name) + '</span><span>' + pct + '%</span></div><div class="gbar-track"><div class="gbar-fill" style="width:' + pct + '%"></div></div></div>';
     }).join('') + '</div>' : '';
-    b.innerHTML = '<div class="fyp-top"><div><div class="fyp-title">✨ For You — Adapts To What You Watch</div><div class="fyp-sub">Based on: ' + seeds.slice(0, 3).map(function(s){ return s.title; }).join(', ') + '</div></div><div class="fyp-pills"><span class="fyp-pill love">♥ ' + loved + ' Loved</span><span class="fyp-pill">✓ ' + watched + ' Watched</span></div></div>' + barsHtml;
+    var seedNames = seeds.slice(0, 3).map(function(s){ return esc(s.title); }).join(', ');
+    b.innerHTML = '<div class="fyp-top"><div><div class="fyp-title">✨ For You — Adapts To What You Watch</div><div class="fyp-sub">Based on: ' + seedNames + '</div></div><div class="fyp-pills"><span class="fyp-pill love">♥ ' + loved + ' Loved</span><span class="fyp-pill">✓ ' + watched + ' Watched</span></div></div>' + barsHtml;
   }
 
   function renderBrowseControls(){
@@ -1034,7 +1060,7 @@ var store = (function(){
     if (!list.length) return;
     var sec = document.createElement('div'); sec.className = 'sec';
     var hd = document.createElement('div'); hd.className = 'sec-hd';
-    hd.innerHTML = '<h2>' + title + '</h2>';
+    var h2 = document.createElement('h2'); h2.textContent = title; hd.appendChild(h2);
     sec.appendChild(hd);
     var wrap = document.createElement('div'); wrap.className = isGrid ? 'grid' : 'row-scroll';
     list.forEach(function(x){ wrap.appendChild(buildCard(x)); });
@@ -1153,17 +1179,19 @@ var store = (function(){
       b.textContent = k[1]; b.onclick = function(){ savedKind = k[0]; renderSaved(); }; fp.appendChild(b);
     });
     var sf = $('savedStreamFilter');
-    sf.innerHTML = '<option value="">All Services</option>' + STREAMS.map(function(s){ return '<option value="' + s + '"' + (savedStream === s ? ' selected' : '') + '>' + s + '</option>'; }).join('');
+    sf.innerHTML = '<option value="">All Services</option>' + STREAMS.map(function(s){
+      return '<option value="' + esc(s) + '"' + (savedStream === s ? ' selected' : '') + '>' + esc(s) + '</option>';
+    }).join('');
     var q = listQuery.toLowerCase();
     var list = items.filter(function(i){
       if (isWatchedView ? !i.done : i.done) return false;
       if (savedKind !== 'all' && (isTv(i) ? 'show' : 'movie') !== savedKind) return false;
       if (savedStream && i.stream !== savedStream) return false;
-      if (q && (i.title + ' ' + (i.note || '')).toLowerCase().indexOf(q) < 0) return false;
+      if (q && (String(i.title || '') + ' ' + String(i.note || '')).toLowerCase().indexOf(q) < 0) return false;
       return true;
     }).sort(function(a, b){
       if (sortBy === 'old') return (a.added || 0) - (b.added || 0);
-      if (sortBy === 'az') return String(a.title).localeCompare(String(b.title));
+      if (sortBy === 'az') return String(a.title || '').localeCompare(String(b.title || ''));
       if (sortBy === 'rating') return Number(b.vote || 0) - Number(a.vote || 0);
       return (b.added || 0) - (a.added || 0);
     });
@@ -1186,8 +1214,23 @@ var store = (function(){
     cols.forEach(function(c){
       var members = items.filter(function(i){ return (i.collections || []).indexOf(c) > -1; });
       var card = document.createElement('div'); card.className = 'col-card';
-      var thumbs = members.filter(function(m){ return m.poster; }).slice(0, 5).map(function(m){ return '<img src="https://image.tmdb.org/t/p/w92' + m.poster + '" alt="">'; }).join('');
-      card.innerHTML = '<div class="col-card-hd"><span>' + c + '</span><span style="font-size:12px;color:var(--muted)">' + members.length + '</span></div><div class="col-card-thumbs">' + (thumbs || '<span style="font-size:12px;color:var(--muted);align-self:center">Empty</span>') + '</div>';
+      var hd = document.createElement('div'); hd.className = 'col-card-hd';
+      var cName = document.createElement('span'); cName.textContent = c;
+      var cCount = document.createElement('span'); cCount.style.cssText = 'font-size:12px;color:var(--muted)'; cCount.textContent = String(members.length);
+      hd.appendChild(cName); hd.appendChild(cCount);
+
+      var thumbs = document.createElement('div'); thumbs.className = 'col-card-thumbs';
+      var posters = members.filter(function(m){ return m.poster; }).slice(0, 5);
+      if (posters.length) {
+        posters.forEach(function(m){
+          var im = document.createElement('img'); im.src = 'https://image.tmdb.org/t/p/w92' + m.poster; im.alt = m.title || '';
+          thumbs.appendChild(im);
+        });
+      } else {
+        var emptySp = document.createElement('span'); emptySp.style.cssText = 'font-size:12px;color:var(--muted);align-self:center'; emptySp.textContent = 'Empty';
+        thumbs.appendChild(emptySp);
+      }
+      card.appendChild(hd); card.appendChild(thumbs);
       card.onclick = function(){ activeCol = c; renderCollections(); };
       cg.appendChild(card);
     });
@@ -1215,20 +1258,18 @@ var store = (function(){
     $('dpHeroBg').style.backgroundImage = d.backdrop ? 'url(https://image.tmdb.org/t/p/w1280' + d.backdrop + ')' : (d.poster ? 'url(https://image.tmdb.org/t/p/w780' + d.poster + ')' : 'none');
     $('dpPoster').src = d.poster ? 'https://image.tmdb.org/t/p/w342' + d.poster : '';
     $('dpPoster').hidden = !d.poster;
-    $('dpTitle').textContent = d.title;
+    $('dpTitle').textContent = d.title || '';
     $('dpOverview').textContent = d.blurb || 'No description available.';
 
     var pills = ['<span class="dp-pill">' + (showFlag ? 'TV Series' : 'Movie') + '</span>'];
-    if (d.year) pills.push('<span class="dp-pill">' + d.year + '</span>');
-    if (d.vote) pills.push('<span class="dp-pill">★ ' + d.vote + '</span>');
-    if (showFlag && (d.seasonsTotal || (detailShowInfo && detailShowInfo.number_of_seasons))) {
-      pills.push('<span class="dp-pill">' + (detailShowInfo ? detailShowInfo.number_of_seasons : d.seasonsTotal) + ' Seasons</span>');
-    }
-    if (showFlag && (d.epTotal || (detailShowInfo && detailShowInfo.number_of_episodes))) {
-      pills.push('<span class="dp-pill">' + (detailShowInfo ? detailShowInfo.number_of_episodes : d.epTotal) + ' Episodes</span>');
-    }
+    if (d.year) pills.push('<span class="dp-pill">' + esc(d.year) + '</span>');
+    if (d.vote) pills.push('<span class="dp-pill">★ ' + esc(d.vote) + '</span>');
+    var sTotal = detailShowInfo ? detailShowInfo.number_of_seasons : d.seasonsTotal;
+    var eTotal = detailShowInfo ? detailShowInfo.number_of_episodes : d.epTotal;
+    if (showFlag && sTotal) pills.push('<span class="dp-pill">' + esc(sTotal) + ' Seasons</span>');
+    if (showFlag && eTotal) pills.push('<span class="dp-pill">' + esc(eTotal) + ' Episodes</span>');
     if (showFlag && detailShowInfo && detailShowInfo.next_episode_to_air && detailShowInfo.next_episode_to_air.air_date) {
-      pills.push('<span class="dp-pill air">Next Ep: ' + detailShowInfo.next_episode_to_air.air_date + '</span>');
+      pills.push('<span class="dp-pill air">Next Ep: ' + esc(detailShowInfo.next_episode_to_air.air_date) + '</span>');
     }
     $('dpMeta').innerHTML = pills.join('');
 
@@ -1281,7 +1322,9 @@ var store = (function(){
         rr.appendChild(b);
       });
       var sel = $('dpStreamSel');
-      sel.innerHTML = '<option value="">Where to watch</option>' + STREAMS.map(function(s){ return '<option value="' + s + '"' + (saved.stream === s ? ' selected' : '') + '>' + s + '</option>'; }).join('');
+      sel.innerHTML = '<option value="">Where to watch</option>' + STREAMS.map(function(s){
+        return '<option value="' + esc(s) + '"' + (saved.stream === s ? ' selected' : '') + '>' + esc(s) + '</option>';
+      }).join('');
       sel.onchange = function(){ updateItem(saved.id, { stream: sel.value }); };
       $('dpNoteInput').value = saved.note || '';
       $('dpNoteSave').onclick = function(){ updateItem(saved.id, { note: $('dpNoteInput').value.trim().slice(0, 140) }); toast('Note saved!'); };
@@ -1324,15 +1367,18 @@ var store = (function(){
 
       var vids = (info.videos && info.videos.results) || [];
       var tr = vids.find(function(v){ return v.site === 'YouTube' && v.type === 'Trailer'; }) || vids.find(function(v){ return v.site === 'YouTube'; });
-      if (tr) { $('dpTrailerPanel').hidden = false; $('dpTrailer').innerHTML = '<iframe src="https://www.youtube.com/embed/' + encodeURIComponent(tr.key) + '?rel=0" allowfullscreen loading="lazy"></iframe>'; }
+      if (tr && /^[A-Za-z0-9_-]{6,20}$/.test(String(tr.key || ''))) {
+        $('dpTrailerPanel').hidden = false;
+        $('dpTrailer').innerHTML = '<iframe src="https://www.youtube.com/embed/' + encodeURIComponent(tr.key) + '?rel=0" allowfullscreen loading="lazy"></iframe>';
+      }
 
       var wp = (info['watch/providers'] && info['watch/providers'].results && info['watch/providers'].results[CONFIG.REGION]) || null;
       if (wp && (wp.flatrate || []).length) {
         $('dpProvidersPanel').hidden = false; var pw = $('dpProviders'); pw.textContent = '';
         wp.flatrate.slice(0, 6).forEach(function(p){
-          var a = document.createElement('a'); a.className = 'prov-chip'; a.href = wp.link || '#'; a.target = '_blank'; a.rel = 'noopener noreferrer';
-          if (p.logo_path) a.innerHTML = '<img src="https://image.tmdb.org/t/p/w45' + p.logo_path + '" alt="">';
-          var sp = document.createElement('span'); sp.textContent = p.provider_name; a.appendChild(sp); pw.appendChild(a);
+          var a = document.createElement('a'); a.className = 'prov-chip'; a.href = safeUrl(wp.link); a.target = '_blank'; a.rel = 'noopener noreferrer';
+          if (p.logo_path) { var im = document.createElement('img'); im.src = 'https://image.tmdb.org/t/p/w45' + p.logo_path; im.alt = ''; a.appendChild(im); }
+          var sp = document.createElement('span'); sp.textContent = p.provider_name || ''; a.appendChild(sp); pw.appendChild(a);
         });
       }
       var cast = (info.credits && info.credits.cast) ? info.credits.cast.slice(0, 10) : [];
@@ -1340,8 +1386,8 @@ var store = (function(){
         $('dpCastPanel').hidden = false; var cw = $('dpCast'); cw.textContent = '';
         cast.forEach(function(c){
           var ch = document.createElement('div'); ch.className = 'cast-chip';
-          if (c.profile_path) ch.innerHTML = '<img src="https://image.tmdb.org/t/p/w92' + c.profile_path + '" alt="">';
-          var sp = document.createElement('span'); sp.textContent = c.name; ch.appendChild(sp); cw.appendChild(ch);
+          if (c.profile_path) { var im = document.createElement('img'); im.src = 'https://image.tmdb.org/t/p/w92' + c.profile_path; im.alt = ''; ch.appendChild(im); }
+          var sp = document.createElement('span'); sp.textContent = c.name || ''; ch.appendChild(sp); cw.appendChild(ch);
         });
       }
       var recs = [].concat((info.recommendations && info.recommendations.results) || [], (info.similar && info.similar.results) || []);
@@ -1373,7 +1419,7 @@ var store = (function(){
     var key = d.tmdbId + ':' + sNum;
     var listEl = $('dpEpisodeList');
     if (seasonCache[key]) { renderEpisodeList(d, sNum, seasonCache[key]); return; }
-    listEl.innerHTML = '<div class="empty">Loading Season ' + sNum + ' episodes...</div>';
+    listEl.innerHTML = '<div class="empty">Loading Season ' + Number(sNum) + ' episodes...</div>';
     tmdb('/tv/' + d.tmdbId + '/season/' + sNum).then(function(data){
       seasonCache[key] = data.episodes || [];
       if (detailItem && detailItem.tmdbId === d.tmdbId && detailSeasonNum === sNum) {
@@ -1392,16 +1438,14 @@ var store = (function(){
       var target = findSaved(d) || addItem(d);
       var nextMap = Object.assign({}, (target && target.watchedEps) || {});
       eps.forEach(function(ep){ nextMap[sNum + ':' + ep.episode_number] = true; });
-      var wCount = Object.keys(nextMap).filter(function(k){ return !!nextMap[k]; }).length;
-      updateItem(target.id, { watchedEps: nextMap, epWatched: wCount, curSeason: sNum + 1, curEp: 1 });
+      updateItem(target.id, { watchedEps: nextMap, epWatched: countTruthy(nextMap), curSeason: sNum + 1, curEp: 1 });
       toast('Marked Season ' + sNum + ' as watched!');
     };
     $('dpUnmarkSeasonBtn').onclick = function(){
       var target = findSaved(d); if (!target) return;
       var nextMap = Object.assign({}, target.watchedEps || {});
       eps.forEach(function(ep){ delete nextMap[sNum + ':' + ep.episode_number]; });
-      var wCount = Object.keys(nextMap).filter(function(k){ return !!nextMap[k]; }).length;
-      updateItem(target.id, { watchedEps: nextMap, epWatched: wCount, done: false });
+      updateItem(target.id, { watchedEps: nextMap, epWatched: countTruthy(nextMap), done: false });
     };
 
     var el = $('dpEpisodeList'); el.textContent = '';
@@ -1416,7 +1460,7 @@ var store = (function(){
         var target = findSaved(d) || addItem(d);
         var nextMap = Object.assign({}, (target && target.watchedEps) || {});
         if (isDone) delete nextMap[epKey]; else nextMap[epKey] = true;
-        var wCount = Object.keys(nextMap).filter(function(k){ return !!nextMap[k]; }).length;
+        var wCount = countTruthy(nextMap);
         var tot = (detailShowInfo && detailShowInfo.number_of_episodes) || (target && target.epTotal) || 0;
         var patch = { watchedEps: nextMap, epWatched: wCount, curSeason: sNum, curEp: isDone ? ep.episode_number : (ep.episode_number + 1) };
         if (tot > 0 && wCount >= tot) patch.done = true;
@@ -1433,11 +1477,11 @@ var store = (function(){
 
       var body = document.createElement('div'); body.className = 'ep-body';
       var title = document.createElement('div'); title.className = 'ep-title';
-      title.innerHTML = '<span>E' + ep.episode_number + ' · ' + (ep.name || 'Episode ' + ep.episode_number) + '</span>';
+      var tSp = document.createElement('span'); tSp.textContent = 'E' + ep.episode_number + ' · ' + (ep.name || 'Episode ' + ep.episode_number);
       var playB = document.createElement('button'); playB.type = 'button'; playB.className = 'btn-soft';
       playB.style.cssText = 'padding:3px 10px;font-size:11.5px'; playB.textContent = '▶ Play';
       playB.onclick = function(){ openEmbeddedPlayer(d, sNum, ep.episode_number); };
-      title.appendChild(playB);
+      title.appendChild(tSp); title.appendChild(playB);
 
       var meta = document.createElement('div'); meta.className = 'ep-meta';
       meta.textContent = [ep.air_date || '', ep.runtime ? ep.runtime + ' min' : ''].filter(Boolean).join(' · ');
@@ -1452,43 +1496,61 @@ var store = (function(){
   var DTDD_PROXY_URL = 'https://dtdd-proxy.haronboubekeur3.workers.dev';
   var PET_RE = /\b(dog|dogs|cat|cats|pet|pets|animal|animals|horse|horses|puppy|kitten)\b.*\b(die|dies|died|death|kill|killed|harm|harmed|hurt|abuse|abused|torture|cruel|cruelty|abandon)\b|\b(animal abuse|animal cruelty|dog dies|cat dies|pet dies)\b/i;
   var lastPetWarnMap = {};
+  function extractStats(payload){
+    if (!payload || typeof payload !== 'object') return null;
+    if (Array.isArray(payload.topicItemStats)) return payload.topicItemStats;
+    if (Array.isArray(payload.stats)) return payload.stats;
+    if (Array.isArray(payload.items)) return payload.items;
+    if (payload.media && Array.isArray(payload.media.topicItemStats)) return payload.media.topicItemStats;
+    return null;
+  }
   function renderDtddBanner(d, imdbId){
     var banner = $('dpPetWarnBanner'), panel = $('dpDtddPanel'), body = $('dpDtddBody');
     var searchUrl = 'https://www.doesthedogdie.com/search?q=' + encodeURIComponent(d.title || '');
     panel.hidden = false;
-    body.innerHTML = '<a class="prov-chip" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">Open DoesTheDogDie ↗</a>';
+    body.innerHTML = '<a class="prov-chip" href="' + esc(searchUrl) + '" target="_blank" rel="noopener noreferrer">Open DoesTheDogDie ↗</a>';
     banner.hidden = false; banner.className = 'pet-warn-banner unknown';
-    banner.innerHTML = '<div class="pet-warn-hd"><span>🐾 Checking pet &amp; animal warnings...</span><a class="prov-chip" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">DoesTheDogDie ↗</a></div>';
+    banner.innerHTML = '<div class="pet-warn-hd"><span>🐾 Checking pet &amp; animal warnings...</span><a class="prov-chip" href="' + esc(searchUrl) + '" target="_blank" rel="noopener noreferrer">DoesTheDogDie ↗</a></div>';
     if (!imdbId) return;
     fetch(DTDD_PROXY_URL + '?imdb=' + encodeURIComponent(imdbId)).then(function(r){ return r.ok ? r.json() : null; }).then(function(media){
       if (!detailItem || detailItem.tmdbId !== d.tmdbId) return;
-      var stats = media && media.topicItemStats;
+      var stats = extractStats(media);
       if (!Array.isArray(stats) || !stats.length) {
-        banner.innerHTML = '<div class="pet-warn-hd"><span>🐾 Check DoesTheDogDie manually</span><a class="prov-chip" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">Open report ↗</a></div>';
+        banner.innerHTML = '<div class="pet-warn-hd"><span>🐾 Check DoesTheDogDie manually</span><a class="prov-chip" href="' + esc(searchUrl) + '" target="_blank" rel="noopener noreferrer">Open report ↗</a></div>';
         return;
       }
       var hits = stats.filter(function(s){
-        var name = (s.topic && (s.topic.name || s.topic.doesName)) || '';
-        return (s.topicId === 153 || PET_RE.test(name)) && (Number(s.yesSum) || 0) > (Number(s.noSum) || 0);
+        var name = (s && s.topic && (s.topic.name || s.topic.doesName)) || (s && s.topicName) || '';
+        return (s && s.topicId === 153 || PET_RE.test(name)) && (Number(s.yesSum) || 0) > (Number(s.noSum) || 0);
       });
       var key = (d.tmdbType || d.kind) + ':' + d.tmdbId;
       if (hits.length) {
-        lastPetWarnMap[key] = hits.map(function(h){ return (h.topic && h.topic.name) || 'Pet warning'; });
+        lastPetWarnMap[key] = hits.map(function(h){ return (h.topic && (h.topic.name || h.topic.doesName)) || h.topicName || 'Pet warning'; });
         banner.className = 'pet-warn-banner danger';
-        banner.innerHTML = '<div class="pet-warn-hd"><span>⚠️ Pet / Animal Warning</span><a class="prov-chip" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">Full report ↗</a></div><div class="pet-warn-tags">' +
-          hits.map(function(h){ return '<span class="pet-tag">🐾 ' + ((h.topic && h.topic.name) || 'Dog dies') + ' (' + h.yesSum + ' Yes)</span>'; }).join('') + '</div>';
+        banner.innerHTML = '<div class="pet-warn-hd"><span>⚠️ Pet / Animal Warning</span><a class="prov-chip" href="' + esc(searchUrl) + '" target="_blank" rel="noopener noreferrer">Full report ↗</a></div><div class="pet-warn-tags">' +
+          hits.map(function(h){
+            var label = (h.topic && (h.topic.name || h.topic.doesName)) || h.topicName || 'Dog dies';
+            return '<span class="pet-tag">🐾 ' + esc(label) + ' (' + Number(h.yesSum || 0) + ' Yes)</span>';
+          }).join('') + '</div>';
       } else {
         delete lastPetWarnMap[key];
         banner.className = 'pet-warn-banner safe';
-        banner.innerHTML = '<div class="pet-warn-hd"><span>✅ No pet deaths or animal abuse flagged</span><a class="prov-chip" href="' + searchUrl + '" target="_blank" rel="noopener noreferrer">Full report ↗</a></div>';
+        banner.innerHTML = '<div class="pet-warn-hd"><span>✅ No pet deaths or animal abuse flagged</span><a class="prov-chip" href="' + esc(searchUrl) + '" target="_blank" rel="noopener noreferrer">Full report ↗</a></div>';
       }
     }).catch(function(){});
   }
 
-  var playerItem = null, playerS = 1, playerE = 1, playerFallbackTimer = null;
+  var playerItem = null, playerS = 1, playerE = 1, playerFallbackTimer = null, playerRaf = 0, playerSeq = 0;
+  function cancelPlayerPending(){
+    clearTimeout(playerFallbackTimer);
+    if (playerRaf) { cancelAnimationFrame(playerRaf); playerRaf = 0; }
+  }
   function openEmbeddedPlayer(item, s, e){
     var d = findSaved(item) || item || {};
     var showFlag = isTv(d);
+    var seq = ++playerSeq;
+    cancelPlayerPending();
+
     playerItem = d; playerS = Math.max(1, Number(s || d.curSeason || 1)); playerE = Math.max(1, Number(e || d.curEp || 1));
     var url = getWatchUrl(d, playerS, playerE);
     $('playerTitle').textContent = d.title || 'Now Playing';
@@ -1496,20 +1558,31 @@ var store = (function(){
     if (showFlag) $('playerEpBadge').textContent = 'S' + playerS + ' · E' + playerE;
     $('playerTvNav').style.display = showFlag ? 'inline-flex' : 'none';
     $('playerSeason').value = playerS; $('playerEp').value = playerE;
-    $('playerExtLink').href = url; $('playerFallbackExt').href = url;
+    $('playerExtLink').href = safeUrl(url); $('playerFallbackExt').href = safeUrl(url);
     $('playerFallback').classList.remove('show');
     var key = (d.tmdbType || d.kind) + ':' + d.tmdbId;
     if (lastPetWarnMap[key] && lastPetWarnMap[key].length) { $('playerPetWarn').textContent = '🐾 ' + lastPetWarnMap[key][0]; $('playerPetWarn').hidden = false; }
     else $('playerPetWarn').hidden = true;
-    var f = $('playerFrame'); f.src = 'about:blank';
-    clearTimeout(playerFallbackTimer);
-    requestAnimationFrame(function(){
-      f.src = url;
-      playerFallbackTimer = setTimeout(function(){ $('playerFallback').classList.add('show'); }, 6500);
-    });
+
+    var f = $('playerFrame');
+    f.src = 'about:blank';
     $('playerModal').hidden = false;
+    playerRaf = requestAnimationFrame(function(){
+      if (seq !== playerSeq || $('playerModal').hidden) return;
+      f.src = url;
+      playerFallbackTimer = setTimeout(function(){
+        if (seq === playerSeq && !$('playerModal').hidden) $('playerFallback').classList.add('show');
+      }, 6500);
+    });
   }
-  $('playerBackBtn').onclick = function(){ clearTimeout(playerFallbackTimer); $('playerModal').hidden = true; $('playerFrame').src = 'about:blank'; };
+  function closePlayer(){
+    playerSeq++;
+    cancelPlayerPending();
+    $('playerModal').hidden = true;
+    $('playerFrame').src = 'about:blank';
+    $('playerFallback').classList.remove('show');
+  }
+  $('playerBackBtn').onclick = closePlayer;
   $('playerRetryBtn').onclick = function(){ if (playerItem) openEmbeddedPlayer(playerItem, playerS, playerE); };
   $('playerPrevEp').onclick = function(){ if (playerE > 1) openEmbeddedPlayer(playerItem, playerS, playerE - 1); };
   $('playerNextEp').onclick = function(){
@@ -1517,7 +1590,7 @@ var store = (function(){
     if (saved && isTv(saved)) {
       var nextMap = Object.assign({}, saved.watchedEps || {});
       nextMap[playerS + ':' + playerE] = true;
-      updateItem(saved.id, { watchedEps: nextMap, epWatched: Object.keys(nextMap).length, curSeason: playerS, curEp: playerE + 1 });
+      updateItem(saved.id, { watchedEps: nextMap, epWatched: countTruthy(nextMap), curSeason: playerS, curEp: playerE + 1 });
     }
     openEmbeddedPlayer(playerItem, playerS, playerE + 1);
   };
@@ -1526,7 +1599,7 @@ var store = (function(){
     if (isTv(saved)) {
       var nextMap = Object.assign({}, saved.watchedEps || {});
       nextMap[playerS + ':' + playerE] = true;
-      updateItem(saved.id, { watchedEps: nextMap, epWatched: Object.keys(nextMap).length });
+      updateItem(saved.id, { watchedEps: nextMap, epWatched: countTruthy(nextMap) });
       toast('Marked S' + playerS + ' E' + playerE + ' watched!');
     } else {
       updateItem(saved.id, { done: true, watchedAt: Date.now() });
@@ -1550,21 +1623,22 @@ var store = (function(){
   function runTonightPick(){
     var box = $('pickResultBox'); box.hidden = false; box.innerHTML = '<div style="text-align:center;padding:12px">Picking...</div>';
     var pool = items.filter(function(i){ return !i.done && (pickFormat === 'any' || (pickFormat === 'tv' ? isTv(i) : !isTv(i))); });
-    if (pickSource === 'watchlist' || pool.length > 0 && Math.random() < 0.35) {
+    if (pickSource === 'watchlist' || (pool.length > 0 && Math.random() < 0.35)) {
       if (!pool.length) { box.innerHTML = 'No unwatched items match.'; return; }
-      var c = pool[Math.floor(Math.random() * pool.length)];
-      showPickResult(c); return;
+      showPickResult(pool[Math.floor(Math.random() * pool.length)]); return;
     }
     var t = pickFormat === 'tv' ? 'tv' : 'movie';
     tmdb('/' + t + '/popular', '&page=' + (Math.floor(Math.random() * 3) + 1)).then(function(r){
       var list = (r.results || []).map(function(x){ return shape(x, t); });
-      showPickResult(list[Math.floor(Math.random() * list.length)]);
+      if (list.length) showPickResult(list[Math.floor(Math.random() * list.length)]);
     });
   }
   function showPickResult(d){
     var box = $('pickResultBox'); box.hidden = false;
-    box.innerHTML = '<div class="pick-res-top">' + (d.poster ? '<img class="pick-res-poster" src="https://image.tmdb.org/t/p/w342' + d.poster + '">' : '') +
-      '<div style="display:grid;gap:6px"><strong style="font-size:17px">' + d.title + '</strong><span style="font-size:12px;color:var(--muted)">' + (isTv(d) ? 'TV Show' : 'Movie') + (d.year ? ' · ' + d.year : '') + (d.vote ? ' · ★ ' + d.vote : '') + '</span>' +
+    var posterHtml = d.poster ? '<img class="pick-res-poster" src="https://image.tmdb.org/t/p/w342' + esc(d.poster) + '" alt="">' : '';
+    var meta = (isTv(d) ? 'TV Show' : 'Movie') + (d.year ? ' · ' + esc(d.year) : '') + (d.vote ? ' · ★ ' + esc(d.vote) : '');
+    box.innerHTML = '<div class="pick-res-top">' + posterHtml +
+      '<div style="display:grid;gap:6px"><strong style="font-size:17px">' + esc(d.title) + '</strong><span style="font-size:12px;color:var(--muted)">' + meta + '</span>' +
       '<div style="display:flex;gap:8px;margin-top:6px"><button type="button" class="btn-main" id="pickOpenBtn">Open Page</button><button type="button" class="btn-soft" id="pickPlayBtn">▶ Watch</button></div></div></div>';
     $('pickOpenBtn').onclick = function(){ $('pickModal').hidden = true; openDetailPage(d); };
     $('pickPlayBtn').onclick = function(){ $('pickModal').hidden = true; openEmbeddedPlayer(d); };
