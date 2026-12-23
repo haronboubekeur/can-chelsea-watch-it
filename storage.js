@@ -1,14 +1,11 @@
 window.CCWIStorage = (function () {
   const KEYS = {
-    chelsea: "ccwi_v2_history_chelsea",
-    shared: "ccwi_v2_history_shared",
-    prefs: "ccwi_v2_prefs",
-    detailsCache: "ccwi_v2_details_cache"
+    watchlist: "ccwi_v3_watchlist",
+    watched: "ccwi_v3_watched",
+    sensitivity: "ccwi_v3_sensitivity"
   };
 
-  let syncHook = null;
-
-  function readJson(key, fallback) {
+  function read(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
       return raw ? JSON.parse(raw) : fallback;
@@ -17,139 +14,169 @@ window.CCWIStorage = (function () {
     }
   }
 
-  function writeJson(key, value) {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch (_) {}
+  function write(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
   }
 
-  function namespacedKey(item) {
-    const type = item.media_type === "tv" ? "tv" : "movie";
-    return `${type}:${Number(item.id)}`;
+  function itemKey(item) {
+    return `${item.media_type === "tv" ? "tv" : "movie"}:${Number(item.id)}`;
   }
 
-  function defaultPrefs() {
+  function getWatchlist() { return read(KEYS.watchlist, {}); }
+  function getWatched() { return read(KEYS.watched, {}); }
+  function saveWatchlist(map) { write(KEYS.watchlist, map); }
+  function saveWatched(map) { write(KEYS.watched, map); }
+
+  function getSensitivity() {
     return {
-      blend: 0.5,
-      mood: "balanced",
-      rewatchMode: false,
-      workerUrl: "https://ccwi-tmdb-proxy.haronboubekeur3.workers.dev"
+      hideUnsafeInRecs: false,
+      flagLowData: true,
+      ...read(KEYS.sensitivity, {})
     };
   }
 
-  function getPrefs() {
-    return { ...defaultPrefs(), ...readJson(KEYS.prefs, {}) };
-  }
-
-  function setPrefs(patch) {
-    const next = { ...getPrefs(), ...patch };
-    writeJson(KEYS.prefs, next);
-    if (syncHook) syncHook("prefs", next);
+  function setSensitivity(patch) {
+    const next = { ...getSensitivity(), ...patch };
+    write(KEYS.sensitivity, next);
     return next;
   }
 
-  function getProfileMap(profile) {
-    const key = profile === "chelsea" ? KEYS.chelsea : KEYS.shared;
-    return readJson(key, {});
-  }
-
-  function saveProfileMap(profile, map) {
-    const key = profile === "chelsea" ? KEYS.chelsea : KEYS.shared;
-    writeJson(key, map);
-    if (syncHook) syncHook(profile, map);
-  }
-
-  function setSignal(item, state, options = {}) {
-    const profile = options.profile === "chelsea" ? "chelsea" : "shared";
-    const key = namespacedKey(item);
-    const map = getProfileMap(profile);
-    const prev = map[key] || null;
-
-    if (state === null) {
-      delete map[key];
-      saveProfileMap(profile, map);
-      return { prev, current: null };
-    }
-
-    const tags = Array.isArray(options.tags)
-      ? options.tags
-      : (prev && Array.isArray(prev.tags) ? prev.tags : []);
-
-    const record = {
-      key,
+  function moveToWatchlist(item) {
+    const k = itemKey(item);
+    const wl = getWatchlist();
+    const wd = getWatched();
+    const prev = { wl: wl[k] || null, wd: wd[k] || null };
+    delete wd[k];
+    wl[k] = {
+      key: k,
       id: Number(item.id),
       media_type: item.media_type === "tv" ? "tv" : "movie",
-      title: item.title || (prev && prev.title) || "",
-      poster_path: item.poster_path || (prev && prev.poster_path) || "",
-      release_date: item.release_date || (prev && prev.release_date) || "",
-      vote_average: Number(item.vote_average ?? (prev && prev.vote_average) ?? 0),
-      popularity: Number(item.popularity ?? (prev && prev.popularity) ?? 0),
-      genre_ids: Array.isArray(item.genre_ids) && item.genre_ids.length
-        ? item.genre_ids
-        : ((prev && prev.genre_ids) || []),
-      state, // "watchlist" | "watched" | "loved" | "dropped"
-      tags,
-      note: options.note !== undefined ? String(options.note).slice(0, 160) : ((prev && prev.note) || ""),
-      updatedAt: Date.now()
+      title: item.title || prev.wl?.title || prev.wd?.title || "",
+      poster_path: item.poster_path || prev.wl?.poster_path || prev.wd?.poster_path || "",
+      release_date: item.release_date || prev.wl?.release_date || prev.wd?.release_date || "",
+      vote_average: Number(item.vote_average ?? prev.wl?.vote_average ?? prev.wd?.vote_average ?? 0),
+      popularity: Number(item.popularity ?? prev.wl?.popularity ?? prev.wd?.popularity ?? 0),
+      genre_ids: item.genre_ids?.length ? item.genre_ids : (prev.wl?.genre_ids || prev.wd?.genre_ids || []),
+      tags: prev.wl?.tags || [],
+      note: prev.wl?.note || prev.wd?.note || "",
+      rewatches: prev.wd?.rewatches || 0,
+      addedAt: Date.now()
     };
-
-    map[key] = record;
-    saveProfileMap(profile, map);
-    return { prev, current: record };
+    saveWatchlist(wl);
+    saveWatched(wd);
+    return prev;
   }
 
-  function toggleTag(item, tag, profile = "shared") {
-    const key = namespacedKey(item);
-    const map = getProfileMap(profile);
-    const rec = map[key];
-    if (!rec) return null;
-    const set = new Set(rec.tags || []);
+  function moveToWatched(item, flag = null) {
+    const k = itemKey(item);
+    const wl = getWatchlist();
+    const wd = getWatched();
+    const prev = { wl: wl[k] || null, wd: wd[k] || null };
+    delete wl[k];
+    const existingWd = wd[k];
+    wd[k] = {
+      key: k,
+      id: Number(item.id),
+      media_type: item.media_type === "tv" ? "tv" : "movie",
+      title: item.title || prev.wl?.title || existingWd?.title || "",
+      poster_path: item.poster_path || prev.wl?.poster_path || existingWd?.poster_path || "",
+      release_date: item.release_date || prev.wl?.release_date || existingWd?.release_date || "",
+      vote_average: Number(item.vote_average ?? prev.wl?.vote_average ?? existingWd?.vote_average ?? 0),
+      popularity: Number(item.popularity ?? prev.wl?.popularity ?? existingWd?.popularity ?? 0),
+      genre_ids: item.genre_ids?.length ? item.genre_ids : (prev.wl?.genre_ids || existingWd?.genre_ids || []),
+      flag: flag !== null ? flag : (existingWd?.flag || null), // "loved" | "dropped" | null
+      note: prev.wl?.note || existingWd?.note || "",
+      rewatches: existingWd ? (existingWd.rewatches || 1) + 1 : 1,
+      watchedAt: Date.now()
+    };
+    saveWatchlist(wl);
+    saveWatched(wd);
+    return prev;
+  }
+
+  function setWatchedFlag(item, flag) {
+    const k = itemKey(item);
+    const wd = getWatched();
+    if (!wd[k]) moveToWatched(item, flag);
+    else {
+      wd[k].flag = wd[k].flag === flag ? null : flag;
+      saveWatched(wd);
+    }
+  }
+
+  function setNote(item, note) {
+    const k = itemKey(item);
+    const clean = String(note || "").slice(0, 240);
+    const wl = getWatchlist();
+    const wd = getWatched();
+    if (wl[k]) { wl[k].note = clean; saveWatchlist(wl); }
+    if (wd[k]) { wd[k].note = clean; saveWatched(wd); }
+  }
+
+  function toggleTag(item, tag) {
+    const k = itemKey(item);
+    const wl = getWatchlist();
+    if (!wl[k]) return;
+    const set = new Set(wl[k].tags || []);
     if (set.has(tag)) set.delete(tag);
     else set.add(tag);
-    rec.tags = Array.from(set);
-    rec.updatedAt = Date.now();
-    map[key] = rec;
-    saveProfileMap(profile, map);
-    return rec;
+    wl[k].tags = Array.from(set);
+    saveWatchlist(wl);
   }
 
-  function getMergedHistory() {
-    const chelsea = getProfileMap("chelsea");
-    const shared = getProfileMap("shared");
-    const keys = new Set([...Object.keys(chelsea), ...Object.keys(shared)]);
-    const out = [];
-    for (const k of keys) {
-      const s = shared[k];
-      const c = chelsea[k];
-      out.push({ ...(c || {}), ...(s || {}), key: k });
-    }
-    return out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  function removeItem(item) {
+    const k = itemKey(item);
+    const wl = getWatchlist();
+    const wd = getWatched();
+    const prev = { wl: wl[k] || null, wd: wd[k] || null };
+    delete wl[k];
+    delete wd[k];
+    saveWatchlist(wl);
+    saveWatched(wd);
+    return prev;
   }
 
-  function getDetailsCache() {
-    return readJson(KEYS.detailsCache, {});
+  function restoreSnapshot(key, prev) {
+    const wl = getWatchlist();
+    const wd = getWatched();
+    if (prev.wl) wl[key] = prev.wl; else delete wl[key];
+    if (prev.wd) wd[key] = prev.wd; else delete wd[key];
+    saveWatchlist(wl);
+    saveWatched(wd);
   }
 
-  function setDetailsCache(key, detail) {
-    const cache = getDetailsCache();
-    cache[key] = { data: detail, cachedAt: Date.now() };
-    writeJson(KEYS.detailsCache, cache);
+  function exportBackup() {
+    return JSON.stringify({
+      version: 3,
+      exportedAt: new Date().toISOString(),
+      watchlist: getWatchlist(),
+      watched: getWatched(),
+      sensitivity: getSensitivity()
+    }, null, 2);
   }
 
-  function registerSyncHook(fn) {
-    syncHook = typeof fn === "function" ? fn : null;
+  function importBackup(jsonText) {
+    const data = JSON.parse(jsonText);
+    if (!data || typeof data !== "object") throw new Error("Invalid backup JSON");
+    if (data.watchlist && typeof data.watchlist === "object") saveWatchlist(data.watchlist);
+    if (data.watched && typeof data.watched === "object") saveWatched(data.watched);
+    if (data.sensitivity && typeof data.sensitivity === "object") setSensitivity(data.sensitivity);
   }
 
   return {
-    namespacedKey,
-    getPrefs,
-    setPrefs,
-    getProfileMap,
-    setSignal,
+    itemKey,
+    getWatchlist,
+    getWatched,
+    getSensitivity,
+    setSensitivity,
+    moveToWatchlist,
+    moveToWatched,
+    setWatchedFlag,
+    setNote,
     toggleTag,
-    getMergedHistory,
-    getDetailsCache,
-    setDetailsCache,
-    registerSyncHook
+    removeItem,
+    restoreSnapshot,
+    exportBackup,
+    importBackup
   };
 })();

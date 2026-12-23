@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="mymelody">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Can Chelsea Watch It? — Watchlist &amp; Discovery</title>
+  <title>Can Chelsea Watch It?</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,72 +12,48 @@
 <body>
   <header class="nav">
     <div class="nav-in">
-      <button type="button" class="brand" id="brandBtn">
-        <span class="brand-mark" aria-hidden="true">🎀</span>
-        <span>Can Chelsea Watch It?</span>
-      </button>
-      <nav class="tabs" aria-label="Primary navigation">
-        <button type="button" class="tab on" data-view="home">Home</button>
-        <button type="button" class="tab" data-view="today">Popular Today</button>
-        <button type="button" class="tab" data-view="recent">Recent</button>
-        <button type="button" class="tab" data-view="upcoming">Coming Soon</button>
-        <button type="button" class="tab" data-view="genres">Genres</button>
-        <button type="button" class="tab" data-view="watchlist">Watchlist (<span id="wlCount">0</span>)</button>
+      <a class="brand" href="#home"><span class="mark" aria-hidden="true">🎀</span><span>Can Chelsea Watch It?</span></a>
+      <nav class="tabs" aria-label="Main navigation">
+        <a class="tab" data-route="home" href="#home">Home</a>
+        <a class="tab" data-route="today" href="#today">Popular Today</a>
+        <a class="tab" data-route="recent" href="#recent">Recent</a>
+        <a class="tab" data-route="upcoming" href="#upcoming">Coming Soon</a>
+        <a class="tab" data-route="genres" href="#genres">Genres</a>
+        <a class="tab" data-route="watchlist" href="#watchlist">Watchlist (<span id="wlCount">0</span>)</a>
+        <a class="tab" data-route="watched" href="#watched">Watched (<span id="wdCount">0</span>)</a>
       </nav>
+      <form class="search-box" id="searchForm">
+        <input type="search" id="searchInput" placeholder="Search movies, TV, actors..." aria-label="Search">
+        <button type="submit" class="btn-soft">Search</button>
+      </form>
     </div>
   </header>
 
   <main class="wrap">
-    <section class="taste-bar" aria-label="Household taste and mood controls">
-      <div class="taste-group">
-        <label for="blendSlider">Household Blend: <strong id="blendLabel">50/50</strong></label>
-        <input type="range" id="blendSlider" min="0" max="1" step="0.05" value="0.5">
-        <span class="hint">Chelsea ← → Shared</span>
-      </div>
-      <div class="taste-group">
-        <label for="moodSelect">Mood</label>
-        <select id="moodSelect" class="ctrl">
-          <option value="balanced">Balanced</option>
-          <option value="quick">Quick Watch</option>
-          <option value="comfort">Comfort Rewatch</option>
-          <option value="discovery">New Discovery</option>
-        </select>
-        <label class="chk">
-          <input type="checkbox" id="rewatchToggle"> Rewatch Picks
-        </label>
-      </div>
-      <div class="taste-group">
-        <label for="workerInput">Worker URL</label>
-        <input type="url" id="workerInput" class="ctrl url-inp" placeholder="https://ccwi-tmdb-proxy.example.workers.dev">
-        <button type="button" id="saveWorkerBtn" class="btn-soft">Apply</button>
-      </div>
-    </section>
-
-    <section id="view-home" class="view">
+    <section id="view-home" class="view" hidden>
       <div class="sec-hd">
-        <h2>Picked For Chelsea &amp; Us</h2>
-        <span id="recSummary" class="muted"></span>
+        <h2>Picked For Us</h2>
+        <span class="muted" id="recNote"></span>
       </div>
       <div id="recGrid" class="grid"></div>
 
-      <div class="sec-hd"><h2>Popular Today</h2><button type="button" class="link-btn" data-jump="today">See all</button></div>
+      <div class="sec-hd"><h2>Popular Today</h2><a class="link-btn" href="#today">See all</a></div>
       <div id="homeTodayGrid" class="grid"></div>
 
-      <div class="sec-hd"><h2>Popular Recently</h2><button type="button" class="link-btn" data-jump="recent">See all</button></div>
+      <div class="sec-hd"><h2>Popular Recently</h2><a class="link-btn" href="#recent">See all</a></div>
       <div id="homeRecentGrid" class="grid"></div>
 
-      <div class="sec-hd"><h2>Coming Soon</h2><button type="button" class="link-btn" data-jump="upcoming">See all</button></div>
+      <div class="sec-hd"><h2>Coming Soon</h2><a class="link-btn" href="#upcoming">See all</a></div>
       <div id="homeUpcomingGrid" class="grid"></div>
     </section>
 
     <section id="view-today" class="view" hidden>
       <div class="sec-hd">
         <h2>Popular Today</h2>
-        <div class="pills" id="todaySubTabs">
-          <button type="button" class="pill on" data-filter="all">All</button>
-          <button type="button" class="pill" data-filter="movie">Movies</button>
-          <button type="button" class="pill" data-filter="tv">TV</button>
-          <button type="button" class="pill" data-filter="match">Matches My Taste</button>
+        <div class="pills" id="todayFilter">
+          <button type="button" class="pill on" data-f="all">All</button>
+          <button type="button" class="pill" data-f="movie">Movies</button>
+          <button type="button" class="pill" data-f="tv">TV</button>
         </div>
       </div>
       <div id="todayGrid" class="grid"></div>
@@ -86,11 +62,11 @@
     <section id="view-recent" class="view" hidden>
       <div class="sec-hd">
         <h2>Popular Recently</h2>
-        <div class="pills" id="recentSubTabs">
-          <button type="button" class="pill on" data-badge="all">All</button>
-          <button type="button" class="pill" data-badge="Trending This Week">Trending</button>
-          <button type="button" class="pill" data-badge="In Theaters">In Theaters</button>
-          <button type="button" class="pill" data-badge="On The Air">On The Air</button>
+        <div class="pills" id="recentFilter">
+          <button type="button" class="pill on" data-b="all">All</button>
+          <button type="button" class="pill" data-b="Trending This Week">Trending</button>
+          <button type="button" class="pill" data-b="In Theaters">In Theaters</button>
+          <button type="button" class="pill" data-b="On The Air">On The Air</button>
         </div>
       </div>
       <div id="recentGrid" class="grid"></div>
@@ -105,43 +81,69 @@
       <div class="sec-hd">
         <h2>Browse Every Genre</h2>
         <div class="pills">
-          <select id="genreTypeSel" class="ctrl">
+          <select id="genreType" class="ctrl">
             <option value="all">All</option>
             <option value="movie">Movies</option>
             <option value="tv">TV</option>
           </select>
-          <select id="genreLogicSel" class="ctrl">
-            <option value="or">Match ANY selected (OR)</option>
-            <option value="and">Match ALL selected (AND)</option>
+          <select id="genreLogic" class="ctrl">
+            <option value="or">ANY selected (OR)</option>
+            <option value="and">ALL selected (AND)</option>
           </select>
-          <select id="genreSortSel" class="ctrl">
+          <select id="genreSort" class="ctrl">
             <option value="popularity.desc">Most Popular</option>
             <option value="vote_average.desc">Highest Rated</option>
-            <option value="primary_release_date.desc">Newest Releases</option>
+            <option value="primary_release_date.desc">Newest</option>
           </select>
-          <button type="button" id="toggleAllGenresBtn" class="btn-soft">All Genres Grid</button>
         </div>
       </div>
       <div id="genreChips" class="chip-bar"></div>
-      <div id="genreGridPanel" class="genre-matrix" hidden></div>
       <div id="discoverGrid" class="grid"></div>
-      <div class="center-row">
-        <button type="button" id="loadMoreBtn" class="btn-main" hidden>Load More</button>
-      </div>
+      <div class="center-row"><button type="button" id="loadMoreBtn" class="btn-main" hidden>Load More</button></div>
     </section>
 
     <section id="view-watchlist" class="view" hidden>
       <div class="sec-hd">
-        <h2>Watchlist &amp; History</h2>
-        <div class="pills" id="wlFilterPills">
-          <button type="button" class="pill on" data-state="all">All</button>
-          <button type="button" class="pill" data-state="watchlist">Queued</button>
-          <button type="button" class="pill" data-state="watched">Watched</button>
-          <button type="button" class="pill" data-state="loved">Loved</button>
-          <button type="button" class="pill" data-state="dropped">Dropped</button>
+        <h2>Watchlist (To Watch)</h2>
+        <div class="pills">
+          <button type="button" id="pickForUsBtn" class="btn-main">Pick For Us</button>
+          <select id="wlTypeFilter" class="ctrl"><option value="all">All Types</option><option value="movie">Movies</option><option value="tv">TV</option></select>
+          <select id="wlTagFilter" class="ctrl"><option value="all">All Tags</option><option value="Watch Together">Watch Together</option><option value="Comfort Pick">Comfort Pick</option><option value="Weekend">Weekend</option></select>
+          <select id="wlSort" class="ctrl"><option value="added">Date Added</option><option value="title">Title A–Z</option></select>
+          <button type="button" id="exportJsonBtn" class="btn-soft">Export JSON</button>
+          <label class="btn-soft file-lbl">Import JSON<input type="file" id="importJsonInput" accept="application/json" hidden></label>
         </div>
       </div>
+      <div id="pickBanner" class="pick-banner" hidden></div>
       <div id="watchlistGrid" class="grid"></div>
+    </section>
+
+    <section id="view-watched" class="view" hidden>
+      <div class="sec-hd">
+        <h2>Watched History</h2>
+        <div class="pills">
+          <select id="wdTypeFilter" class="ctrl"><option value="all">All Types</option><option value="movie">Movies</option><option value="tv">TV</option></select>
+          <select id="wdFlagFilter" class="ctrl"><option value="all">All</option><option value="loved">Loved</option><option value="dropped">Dropped</option></select>
+          <select id="wdSort" class="ctrl"><option value="added">Date Watched</option><option value="title">Title A–Z</option></select>
+        </div>
+      </div>
+      <div id="watchedGrid" class="grid"></div>
+    </section>
+
+    <section id="view-search" class="view" hidden>
+      <div class="sec-hd"><h2 id="searchTitle">Search Results</h2></div>
+      <div id="searchPeople" class="cast-row"></div>
+      <div id="searchTitles" class="grid"></div>
+    </section>
+
+    <section id="view-detail" class="view" hidden>
+      <button type="button" class="btn-soft back-btn" id="backBtn">← Back</button>
+      <div id="detailMount"></div>
+    </section>
+
+    <section id="view-person" class="view" hidden>
+      <button type="button" class="btn-soft back-btn" id="personBackBtn">← Back</button>
+      <div id="personMount"></div>
     </section>
   </main>
 
