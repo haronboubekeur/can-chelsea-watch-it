@@ -1,869 +1,913 @@
+/* Can Chelsea Watch It — v2 Frontend Controller
+ * Hash router: #/ , #/movie/{id} , #/tv/{id} , #/watchlist , #/watched , #/shortlist , #/pick , #/compare , #/settings
+ */
 (function () {
-  const WORKER_URL = "https://ccwi-tmdb-proxy.haronboubekeur3.workers.dev";
-  const DTDD_URL = "https://dtdd-proxy.haronboubekeur3.workers.dev";
-  const IMG = "https://image.tmdb.org/t/p/w342";
-  const BACKDROP = "https://image.tmdb.org/t/p/w1280";
-  const PROFILE_IMG = "https://image.tmdb.org/t/p/w185";
-  const TAGS = ["Watch Together", "Comfort Pick", "Weekend"];
+  const S = window.CCWIStorage;
+  const R = window.CCWIRecommender;
 
-  const state = {
-    genres: [],
-    genreMap: {},
-    today: [],
-    recent: [],
-    upcoming: [],
-    discover: [],
-    discoverSeen: new Set(),
-    discoverBatch: 1,
-    discoverHasMore: true,
-    selectedGenres: new Set(),
-    genreType: "all",
-    genreLogic: "or",
-    genreSort: "popularity.desc",
-    genreYear: "",
-    genreMinVotes: 0,
-    todayFilter: "all",
-    recentBadge: "all",
-    mood: "all",
-    lastListRoute: "#home",
-    cleanupPlayer: null
+  // Replace with your deployed Cloudflare Worker URLs
+  const CONFIG = {
+    TMDB_PROXY: 'https://ccwi-tmdb-proxy.YOUR-SUBDOMAIN.workers.dev',
+    DTDD_PROXY: 'https://dtdd-proxy.YOUR-SUBDOMAIN.workers.dev',
+    IMG_BASE: 'https://image.tmdb.org/t/p/w342'
   };
 
-  const $ = (id) => document.getElementById(id);
+  // VidFast-first fallback chain
+  const SERVERS = [
+    { id: 'vidfast', name: 'VidFast', movie: id => `https://vidfast.pro/movie/${id}`, tv: (id, s, e) => `https://vidfast.pro/tv/${id}/${s}/${e}` },
+    { id: 'vidsrc', name: 'VidSrc', movie: id => `https://vidsrc.to/embed/movie/${id}`, tv: (id, s, e) => `https://vidsrc.to/embed/tv/${id}/${s}/${e}` },
+    { id: 'embedsu', name: 'Embed.su', movie: id => `https://embed.su/embed/movie/${id}`, tv: (id, s, e) => `https://embed.su/embed/tv/${id}/${s}/${e}` },
+    { id: 'multiembed', name: 'MultiEmbed', movie: id => `https://multiembed.mov/?video_id=${id}&tmdb=1`, tv: (id, s, e) => `https://multiembed.mov/?video_id=${id}&tmdb=1&s=${s}&e=${e}` }
+  ];
 
-  function esc(v) {
-    return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  }
+  const GENRES = [
+    { id: 28, name: 'Action' }, { id: 35, name: 'Comedy' }, { id: 18, name: 'Drama' },
+    { id: 27, name: 'Horror' }, { id: 9648, name: 'Mystery' }, { id: 10749, name: 'Romance' },
+    { id: 878, name: 'Sci-Fi' }, { id: 53, name: 'Thriller' }, { id: 16, name: 'Animation' }
+  ];
 
-  function toast(msg, onUndo) {
-    const el = document.createElement("div");
-    el.className = "toast";
-    el.innerHTML = `<span>${esc(msg)}</span>`;
-    if (onUndo) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = "Undo";
-      b.onclick = () => { onUndo(); el.remove(); };
-      el.appendChild(b);
+  const session = {
+    catalog: [],
+    shelfShown: new Set(),
+    compareKeys: [],
+    currentServerIdx: 0,
+    circuitOpen: new Set(),
+    forceOverride: false,
+    filters: { genre: '', runtimeCap: '', language: '', decade: '', minVotes: '', hideSeen: false },
+    vetoedKeys: new Set(),
+    dtddQueue: new Set(),
+    dtddInFlight: false
+  };
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const toast = (msg) => {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.add('hidden'), 2600);
+  };
+
+  function getTitle(item) { return item.title || item.name || 'Untitled'; }
+  function getYear(item) { return (item.release_date || item.first_air_date || '').slice(0, 4) || '—'; }
+  function getMediaType(item) { return item.media_type === 'tv' || item.first_air_date ? 'tv' : 'movie'; }
+
+  function buildEmbedUrl(server, mediaType, id, season = 1, ep = 1) {
+    const override = (S.getState().watchSite || '').trim().replace(/\/+$/, '');
+    if (override) {
+      return mediaType === 'tv'
+        ? `${override}/tv/${id}/${season}/${ep}`
+        : `${override}/movie/${id}`;
     }
-    $("toasts").appendChild(el);
-    setTimeout(() => el.remove(), onUndo ? 5000 : 2500);
+    return mediaType === 'tv' ? server.tv(id, season, ep) : server.movie(id);
   }
 
-  async function api(path, params = {}) {
-    const u = new URL(`${WORKER_URL}${path}`);
-    for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== null && v !== "") u.searchParams.set(k, String(v));
-    }
-    const r = await fetch(u.toString());
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.json();
+  function rankServers() {
+    const health = S.getServerHealth();
+    return SERVERS.map((s, idx) => ({
+      ...s,
+      idx,
+      score: health[s.id] ? health[s.id].score : (idx === 0 ? 0.9 : 0.72),
+      fails: health[s.id] ? health[s.id].fails : 0
+    })).sort((a, b) => b.score - a.score);
   }
 
-  function syncCounts() {
-    $("wlCount").textContent = String(Object.keys(window.CCWIStorage.getWatchlist()).length);
-    $("wdCount").textContent = String(Object.keys(window.CCWIStorage.getWatched()).length);
-  }
+  // DTDD verdict calculation using per-species toggles + manual override lock
+  function computeDtddVerdict(key, rawEntry) {
+    const override = S.getState().prefs.safetyOverrides[key];
+    if (override === 'vetted_safe') return { label: 'Vetted Safe', cls: 'badge-safe', level: 'safe', locked: true };
+    if (override === 'skip') return { label: 'Skip (Locked)', cls: 'badge-bad', level: 'bad', locked: true };
+    if (!rawEntry || rawEntry.status === 'no_data') return { label: 'No Data', cls: 'badge-neutral', level: 'unknown' };
 
-  function cardStatus(item) {
-    const k = window.CCWIStorage.itemKey(item);
-    const wl = window.CCWIStorage.getWatchlist()[k];
-    const wd = window.CCWIStorage.getWatched()[k];
-    if (wl) return { list: "watchlist", rec: wl };
-    if (wd) return { list: "watched", rec: wd };
-    return { list: null, rec: null };
-  }
+    const species = S.getState().prefs.species;
+    const topics = rawEntry.topics || [];
+    let yesHits = 0;
+    let warnHits = 0;
 
-  function renderCard(item, opts = {}) {
-    const { list, rec } = cardStatus(item);
-    const art = document.createElement("article");
-    art.className = "card";
-
-    const href = `#/${item.media_type === "tv" ? "tv" : "movie"}/${item.id}`;
-    const poster = item.poster_path
-      ? `<img src="${IMG}${item.poster_path}" alt="${esc(item.title)}" loading="lazy">`
-      : `<div class="poster-fb">${esc(item.title)}</div>`;
-
-    let statusBadge = "";
-    if (list === "watchlist") statusBadge = `<span class="status-chip">In Watchlist</span>`;
-    else if (list === "watched" && rec?.flag === "dropped") statusBadge = `<span class="status-chip drop">Dropped</span>`;
-    else if (list === "watched") statusBadge = `<span class="status-chip done">Watched</span>`;
-
-    art.innerHTML = `
-      <a class="poster-link" href="${href}">
-        ${poster}
-        <span class="badge">${item.media_type === "tv" ? "TV" : "Movie"}</span>
-        ${item.vote_average ? `<span class="badge right">★ ${Number(item.vote_average).toFixed(1)}</span>` : ""}
-      </a>
-      <div class="card-body">
-        <a class="card-title" href="${href}">${esc(item.title)}</a>
-        <div class="card-meta">${esc(item.release_date || "TBA")}${rec?.flag ? ` • ${rec.flag.toUpperCase()}` : ""}${rec?.rewatches ? ` • ${rec.rewatches}x` : ""}</div>
-        ${opts.showCrossCheck ? statusBadge : ""}
-        ${opts.reason ? `<div class="card-reason">${esc(item.reason)}</div>` : ""}
-        ${opts.resumeMeta ? `<div class="card-reason">${esc(opts.resumeMeta)}</div>` : ""}
-        ${rec?.note ? `<div class="card-note">${esc(rec.note)}</div>` : ""}
-        <div class="card-actions"></div>
-      </div>
-    `;
-
-    const actions = art.querySelector(".card-actions");
-    const addBtn = document.createElement("button");
-    addBtn.type = "button";
-    addBtn.className = `act ${list === "watchlist" ? "on" : ""}`;
-    addBtn.textContent = list === "watchlist" ? "In Watchlist" : "+ Watchlist";
-    addBtn.onclick = () => {
-      const k = window.CCWIStorage.itemKey(item);
-      const prev = window.CCWIStorage.moveToWatchlist(item);
-      refreshAll();
-      toast(`Moved to Watchlist: ${item.title}`, () => { window.CCWIStorage.restoreSnapshot(k, prev); refreshAll(); });
-    };
-
-    const doneBtn = document.createElement("button");
-    doneBtn.type = "button";
-    doneBtn.className = `act ${list === "watched" ? "on" : ""}`;
-    doneBtn.textContent = list === "watched" ? "Watched ✓" : "Watched";
-    doneBtn.onclick = () => {
-      const k = window.CCWIStorage.itemKey(item);
-      const prev = window.CCWIStorage.moveToWatched(item);
-      refreshAll();
-      toast(`Marked Watched: ${item.title}`, () => { window.CCWIStorage.restoreSnapshot(k, prev); refreshAll(); });
-    };
-
-    actions.append(addBtn, doneBtn);
-
-    if (list === "watchlist") {
-      const tagWrap = document.createElement("div");
-      tagWrap.className = "card-actions";
-      for (const t of TAGS) {
-        const tb = document.createElement("button");
-        tb.type = "button";
-        tb.className = `act ${(rec.tags || []).includes(t) ? "on" : ""}`;
-        tb.textContent = t;
-        tb.onclick = () => { window.CCWIStorage.toggleTag(item, t); renderWatchlist(); };
-        tagWrap.appendChild(tb);
-      }
-      art.querySelector(".card-body").appendChild(tagWrap);
+    for (const t of topics) {
+      const cat = (t.species || 'other').toLowerCase();
+      if (species[cat] === false) continue;
+      if (t.yes > t.no && t.yes >= 3) yesHits++;
+      else if (t.yes > 0) warnHits++;
     }
 
-    if (list === "watched") {
-      const flagWrap = document.createElement("div");
-      flagWrap.className = "card-actions";
-      for (const f of ["loved", "dropped"]) {
-        const fb = document.createElement("button");
-        fb.type = "button";
-        fb.className = `act ${rec.flag === f ? "on" : ""}`;
-        fb.textContent = f === "loved" ? "♥ Loved" : "Dropped";
-        fb.onclick = () => { window.CCWIStorage.setWatchedFlag(item, f); renderWatched(); };
-        flagWrap.appendChild(fb);
-      }
-      art.querySelector(".card-body").appendChild(flagWrap);
-    }
-
-    return art;
+    if (yesHits > 0) return { label: 'Unsafe', cls: 'badge-bad', level: 'bad' };
+    if (warnHits > 0) return { label: 'Heads Up', cls: 'badge-warn', level: 'warn' };
+    return { label: 'Safe', cls: 'badge-safe', level: 'safe' };
   }
 
-  function renderGrid(id, list, opts = {}) {
-    const el = $(id);
-    if (!el) return;
-    el.innerHTML = "";
-    if (!list.length) {
-      el.innerHTML = `<div class="empty">${esc(opts.empty || "No titles here.")}</div>`;
-      return;
+  function extractTimestamps(comments = []) {
+    const rx = /\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b/g;
+    const hits = [];
+    for (const c of comments) {
+      const text = typeof c === 'string' ? c : (c.comment || '');
+      const matches = text.match(rx);
+      if (matches) hits.push({ times: [...new Set(matches)], text: text.slice(0, 140) });
     }
-    for (const item of list) {
-      const resumeMeta = opts.resume ? (item.media_type === "tv" ? `Resume S${item.season || 1} E${item.ep || 1}` : `Resume (${item.serverId || "vidfast"})`) : "";
-      el.appendChild(renderCard(item, { ...opts, resumeMeta }));
-    }
+    return hits.slice(0, 8);
   }
 
-  function highlightTimestamps(text) {
-    return esc(text).replace(/\b(\d{1,2}:\d{2}(?::\d{2})?)\b/g, '<span class="ts">$1</span>');
+  // Rate-limited DTDD pre-check queue
+  function enqueueDtdd(item) {
+    const key = S.canonicalKey(getMediaType(item), item.id);
+    const cache = S.getDtddCache();
+    if (cache[key] && Date.now() - cache[key].cachedAt < 7 * 86400 * 1000) return;
+    if (session.dtddQueue.has(key)) return;
+    session.dtddQueue.add(key);
+    processDtddQueue();
   }
 
-  async function fetchDtdd(type, title) {
-    if (!title) return null;
+  async function processDtddQueue() {
+    if (session.dtddInFlight || !session.dtddQueue.size) return;
+    session.dtddInFlight = true;
+    const key = session.dtddQueue.values().next().value;
+    session.dtddQueue.delete(key);
+    const [, id] = key.split(':');
+    const item = session.catalog.find(i => S.canonicalKey(getMediaType(i), i.id) === key);
+    const title = item ? getTitle(item) : '';
+
     try {
-      const u = new URL(DTDD_URL);
-      u.searchParams.set("title", title);
-      u.searchParams.set("type", type);
-      const r = await fetch(u.toString());
-      if (!r.ok) return null;
-      return await r.json();
-    } catch (_) {
-      return null;
+      const res = await fetch(`${CONFIG.DTDD_PROXY}/check?title=${encodeURIComponent(title)}&tmdbId=${id}`);
+      if (res.ok) {
+        const data = await res.json();
+        S.setDtddCacheEntry(key, data);
+      } else {
+        S.setDtddCacheEntry(key, { status: 'no_data', topics: [], comments: [] });
+      }
+    } catch {
+      S.setDtddCacheEntry(key, { status: 'no_data', topics: [], comments: [] });
+    }
+
+    updateDtddBadgesInDom(key);
+    setTimeout(() => { session.dtddInFlight = false; processDtddQueue(); }, 450);
+  }
+
+  function updateDtddBadgesInDom(key) {
+    const entry = S.getDtddCache()[key];
+    const v = computeDtddVerdict(key, entry);
+    $$(`[data-dtdd-key="${key}"]`).forEach(el => {
+      el.className = `badge ${v.cls}`;
+      el.textContent = v.label;
+    });
+  }
+
+  async function tmdbFetch(path) {
+    const res = await fetch(`${CONFIG.TMDB_PROXY}${path}`);
+    if (!res.ok) throw new Error(`Proxy ${res.status}`);
+    return res.json();
+  }
+
+  function updateChrome() {
+    const st = S.getState();
+    $('#watchlistCount').textContent = st.watchlist.length;
+    $('#watchedCount').textContent = st.watched.length;
+    $('#shortlistCount').textContent = st.prefs.shortlist.length;
+    $('#compareCount').textContent = session.compareKeys.length;
+
+    const dirty = S.isDirty();
+    const diff = S.getDiff();
+    $('#draftBadge').classList.toggle('hidden', !dirty);
+    $('#saveBar').classList.toggle('hidden', !dirty);
+    if (dirty) {
+      $('#saveBarSummary').textContent = `+${diff.added} added · −${diff.removed} removed · ~${diff.edited} edited`;
+    }
+
+    const last = st.prefs.lastBackupAt;
+    if (last) {
+      const days = Math.floor((Date.now() - new Date(last).getTime()) / 86400000);
+      $('#backupAgeLabel').textContent = `Last backup: ${days === 0 ? 'today' : `${days}d ago`}`;
+    } else {
+      $('#backupAgeLabel').textContent = 'No JSON backup exported yet';
     }
   }
 
-  function renderDtddBanner(payload) {
-    const sens = window.CCWIStorage.getSensitivity();
-    const topics = Array.isArray(payload?.topics) ? payload.topics : [];
-    const animalTopic = topics.find(t => /animal|dog|cat|pet/i.test(t.name || t.title || ""));
-    const yes = Number(animalTopic?.yesVotes ?? animalTopic?.yes ?? 0);
-    const no = Number(animalTopic?.noVotes ?? animalTopic?.no ?? 0);
-    const total = yes + no;
-    const notes = Array.isArray(animalTopic?.comments) ? animalTopic.comments : (animalTopic?.notes || []);
-    const allText = notes.map(n => (typeof n === "string" ? n : (n?.text || ""))).join(" ");
+  function inList(list, item) {
+    const k = S.canonicalKey(getMediaType(item), item.id);
+    return list.some(x => S.canonicalKey(getMediaType(x), x.id) === k);
+  }
 
-    let verdict = "nodata";
-    let label = "NO DATA";
-    let summary = "No animal-harm entry found on DTDD yet.";
-    let confidence = "Low Data";
-
-    if (total > 0) {
-      const pctYes = yes / total;
-      const severe = /die|died|death|killed|abuse|torture|shot|poisons?/i.test(allText);
-      const offScreen = /off.?screen|cgi|animated|survives/i.test(allText);
-      if (yes === 0) {
-        verdict = "safe"; label = "SAFE"; summary = "No confirmed animal harm votes.";
-      } else if (severe && !offScreen && pctYes >= 0.5) {
-        verdict = "unsafe"; label = "UNSAFE"; summary = "Confirmed animal harm/death reported.";
-      } else {
-        verdict = "warn"; label = "HEADS UP";
-        summary = offScreen ? "Possible off-screen, CGI, or survival context." : "Minor/divided animal-harm reports.";
-      }
-      if (total >= 25 && (pctYes >= 0.8 || yes === 0)) confidence = "High Confidence";
-      else if (pctYes > 0.35 && pctYes < 0.65) confidence = "Divided Votes";
-      else if (total < 10 && sens.flagLowData) confidence = "Low Data";
-      else confidence = "Moderate";
+  function toggleInList(listName, item) {
+    const st = S.getState();
+    const key = S.canonicalKey(getMediaType(item), item.id);
+    const list = listName === 'shortlist' ? st.prefs.shortlist : st[listName];
+    const idx = list.findIndex(x => S.canonicalKey(getMediaType(x), x.id) === key);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      toast(`Removed from ${listName}`);
+    } else {
+      const clean = {
+        id: item.id,
+        media_type: getMediaType(item),
+        title: getTitle(item),
+        poster_path: item.poster_path || '',
+        release_date: item.release_date || item.first_air_date || '',
+        vote_average: item.vote_average || 0,
+        vote_count: item.vote_count || 0,
+        genre_ids: item.genre_ids || [],
+        runtime: item.runtime || 0
+      };
+      list.push(clean);
+      toast(`Added to ${listName}`);
     }
+    S.touch();
+    updateChrome();
+  }
 
-    const yesPct = total ? Math.round((yes / total) * 100) : 0;
-    const notesHtml = notes.slice(0, 6).map(n => `<li>${highlightTimestamps(typeof n === "string" ? n : (n?.text || ""))}</li>`).join("");
+  function toggleCompare(item) {
+    const key = S.canonicalKey(getMediaType(item), item.id);
+    const idx = session.compareKeys.indexOf(key);
+    if (idx >= 0) session.compareKeys.splice(idx, 1);
+    else {
+      if (session.compareKeys.length >= 2) session.compareKeys.shift();
+      session.compareKeys.push(key);
+    }
+    updateChrome();
+    toast(idx >= 0 ? 'Removed from Compare' : 'Added to Compare (max 2)');
+  }
+
+  function cardHtml(item) {
+    const mt = getMediaType(item);
+    const key = S.canonicalKey(mt, item.id);
+    const st = S.getState();
+    const cache = S.getDtddCache()[key];
+    const v = computeDtddVerdict(key, cache);
+    const poster = item.poster_path ? `${CONFIG.IMG_BASE}${item.poster_path}` : '';
+    const isWL = inList(st.watchlist, item);
+    const isWD = inList(st.watched, item);
+    const isSL = inList(st.prefs.shortlist, item);
 
     return `
-      <div class="verdict ${verdict}">
-        <div class="verdict-top">
-          <div><span class="verdict-pill">${label}</span> <strong>${esc(summary)}</strong></div>
-          <span class="muted">${esc(confidence)} (${yes} Yes / ${no} No)</span>
-        </div>
-        <div class="bar"><div class="bar-yes" style="width:${yesPct}%"></div></div>
-        <div class="flags">
-          <span class="flag">${/cgi|animat/i.test(allText) ? "CGI / Animated mention" : "Live-action / unverified CGI"}</span>
-          <span class="flag">${/survive|ok|fine/i.test(allText) ? "Survival noted" : "Check notes"}</span>
-          <span class="flag">${/off.?screen/i.test(allText) ? "Off-screen mention" : "Screen context varies"}</span>
-        </div>
-        ${notes.length ? `<details><summary class="link-btn">User notes (${notes.length})</summary><ul>${notesHtml}</ul></details>` : ""}
-      </div>
-    `;
-  }
-
-  function mountMediaPlayer(detail, mediaType) {
-    if (typeof state.cleanupPlayer === "function") state.cleanupPlayer();
-
-    const {
-      PROVIDER_META,
-      SERVERS,
-      buildEmbedUrl,
-      getWatchSiteOverride,
-      setWatchSiteOverride,
-      getFlaggedServers,
-      flagServer,
-      clearFlaggedServers,
-      getTitleServerId,
-      setTitleServerId
-    } = window.CCWIPlayer;
-
-    const titleKey = `${mediaType}:${detail.id}`;
-    const savedResume = window.CCWIStorage.getResume(titleKey);
-    const savedServerId = getTitleServerId(titleKey);
-    let serverIndex = Math.max(0, SERVERS.findIndex(s => s.id === savedServerId));
-    let loadTimer = null;
-    let currentUrl = "";
-
-    const serverSelect = $("serverSelect");
-    const testSkipBtn = $("testSkipBtn");
-    const resetFlagsBtn = $("resetFlagsBtn");
-    const statusEl = $("activeServerStatus");
-    const flaggedBar = $("flaggedServerBar");
-    const watchSiteInput = $("watchSiteInput");
-    const saveWatchSiteBtn = $("saveWatchSiteBtn");
-    const resetOverrideBtn = $("resetOverrideBtn");
-    const copyEmbedBtn = $("copyEmbedBtn");
-    const openTab = $("openPlayerTab");
-    const iframe = $("watchIframe");
-    const tvControls = $("tvEpisodeControls");
-    const seasonSelect = $("seasonSelect");
-    const episodeSelect = $("episodeSelect");
-    $("playerMetaNote").textContent = PROVIDER_META.note;
-
-    watchSiteInput.value = getWatchSiteOverride();
-
-    function populateServers() {
-      const flagged = new Set(getFlaggedServers());
-      serverSelect.innerHTML = SERVERS.map((s, idx) =>
-        `<option value="${idx}">${esc(s.label)}${flagged.has(s.id) ? " [skipped]" : ""}</option>`
-      ).join("");
-      serverSelect.value = String(serverIndex);
-    }
-
-    function renderFlaggedChips() {
-      const flagged = getFlaggedServers();
-      if (!flagged.length) {
-        flaggedBar.innerHTML = `<span class="muted">No servers flagged this session.</span>`;
-        return;
-      }
-      flaggedBar.innerHTML = flagged
-        .map(id => `<span class="flag">Skipped: ${esc(SERVERS.find(s => s.id === id)?.label || id)}</span>`)
-        .join("");
-    }
-
-    function syncEpisodes(defaultEp = 1) {
-      if (!seasonSelect || !episodeSelect) return;
-      const count = Number(seasonSelect.selectedOptions[0]?.dataset.ep || 12);
-      episodeSelect.innerHTML = Array.from({ length: count }, (_, i) =>
-        `<option value="${i + 1}">Episode ${i + 1}</option>`
-      ).join("");
-      episodeSelect.value = String(Math.min(count, Math.max(1, defaultEp)));
-    }
-
-    function loadServer(idx) {
-      clearTimeout(loadTimer);
-      serverIndex = ((idx % SERVERS.length) + SERVERS.length) % SERVERS.length;
-      const server = SERVERS[serverIndex];
-      const season = Number(seasonSelect?.value || 1);
-      const ep = Number(episodeSelect?.value || 1);
-
-      setTitleServerId(titleKey, server.id);
-      window.CCWIStorage.setResume(titleKey, {
-        id: detail.id,
-        media_type: mediaType,
-        title: detail.title,
-        poster_path: detail.poster_path,
-        release_date: detail.release_date,
-        vote_average: detail.vote_average,
-        serverId: server.id,
-        season,
-        ep
-      });
-
-      currentUrl = buildEmbedUrl(server, {
-        mediaType,
-        tmdbId: detail.id,
-        season,
-        ep,
-        override: watchSiteInput.value.trim()
-      });
-
-      populateServers();
-      renderFlaggedChips();
-      statusEl.textContent = `Active: ${server.label} (${serverIndex + 1}/${SERVERS.length}) — testing...`;
-      openTab.href = currentUrl;
-      iframe.src = currentUrl;
-
-      loadTimer = setTimeout(() => {
-        flagServer(server.id);
-        toast(`${server.label} timed out — skipping`);
-        loadServer(serverIndex + 1);
-      }, 7000);
-    }
-
-    if (mediaType === "tv") {
-      tvControls.hidden = false;
-      const seasons = detail.seasons?.length
-        ? detail.seasons
-        : [{ season_number: 1, episode_count: 12, name: "Season 1" }];
-      seasonSelect.innerHTML = seasons
-        .map(s => `<option value="${s.season_number}" data-ep="${s.episode_count || 12}">${esc(s.name || `Season ${s.season_number}`)}</option>`)
-        .join("");
-      if (savedResume?.season) seasonSelect.value = String(savedResume.season);
-      syncEpisodes(savedResume?.ep || 1);
-      seasonSelect.onchange = () => { syncEpisodes(1); loadServer(serverIndex); };
-      episodeSelect.onchange = () => loadServer(serverIndex);
-    } else {
-      tvControls.hidden = true;
-    }
-
-    iframe.onload = () => {
-      clearTimeout(loadTimer);
-      statusEl.textContent = `Active: ${SERVERS[serverIndex].label} (${serverIndex + 1}/${SERVERS.length})`;
-    };
-    iframe.onerror = () => {
-      clearTimeout(loadTimer);
-      flagServer(SERVERS[serverIndex].id);
-      loadServer(serverIndex + 1);
-    };
-    serverSelect.onchange = () => loadServer(Number(serverSelect.value));
-    testSkipBtn.onclick = () => {
-      clearTimeout(loadTimer);
-      flagServer(SERVERS[serverIndex].id);
-      loadServer(serverIndex + 1);
-    };
-    resetFlagsBtn.onclick = () => {
-      clearFlaggedServers();
-      renderFlaggedChips();
-      loadServer(0);
-      toast("Cleared skipped server flags");
-    };
-    saveWatchSiteBtn.onclick = () => {
-      const saved = setWatchSiteOverride(watchSiteInput.value);
-      toast(saved ? `Override saved: ${saved}` : "Override cleared");
-      loadServer(serverIndex);
-    };
-    resetOverrideBtn.onclick = () => {
-      watchSiteInput.value = "";
-      setWatchSiteOverride("");
-      toast("Override reset");
-      loadServer(serverIndex);
-    };
-    copyEmbedBtn.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(currentUrl);
-        toast("Embed URL copied");
-      } catch (_) {
-        toast("Copy failed — use Open in new tab");
-      }
-    };
-
-    loadServer(serverIndex);
-    state.cleanupPlayer = () => clearTimeout(loadTimer);
-  }
-
-  async function renderDetail(type, id) {
-    showView("view-detail");
-    $("detailMount").innerHTML = `<div class="empty">Loading details...</div>`;
-    const d = await api("/details", { type, id });
-    const dtdd = await fetchDtdd(type, d.title);
-
-    const k = `${type}:${id}`;
-    const rec = window.CCWIStorage.getWatchlist()[k] || window.CCWIStorage.getWatched()[k] || {};
-    const trailerKey = d.trailer?.key || "";
-    const collPill = d.belongs_to_collection
-      ? `<button type="button" class="pill" id="collBtn">Collection: ${esc(d.belongs_to_collection.name)}</button>`
-      : "";
-
-    const castHtml = (d.cast || []).map(c => `
-      <a class="person-card" href="#/person/${c.id}">
-        <img src="${c.profile_path ? PROFILE_IMG + c.profile_path : ""}" alt="${esc(c.name)}" loading="lazy">
-        <div class="card-title">${esc(c.name)}</div>
-        <div class="card-meta">${esc(c.character)}</div>
-      </a>
-    `).join("");
-
-    $("detailMount").innerHTML = `
-      ${renderDtddBanner(dtdd)}
-      <div class="detail-hero">
-        ${d.backdrop_path ? `<img class="backdrop" src="${BACKDROP}${d.backdrop_path}" alt="">` : ""}
-        <div class="detail-main">
-          <img class="detail-poster" src="${d.poster_path ? IMG + d.poster_path : ""}" alt="${esc(d.title)}">
-          <div>
-            <h2>${esc(d.title)}</h2>
-            <div class="card-meta">${esc(d.release_date || "TBA")} • ${type === "tv" ? `${d.number_of_seasons || 0} seasons` : `${d.runtime || 0} min`} • ★ ${Number(d.vote_average || 0).toFixed(1)}</div>
-            <div class="flags">${collPill}</div>
-            <p>${esc(d.overview || "No synopsis available.")}</p>
-            <div class="detail-actions">
-              <button type="button" class="btn-main" id="dAddWl">+ Watchlist</button>
-              <button type="button" class="btn-soft" id="dMarkWd">Watched</button>
-              <button type="button" class="btn-soft" id="dLoved">♥ Loved</button>
-              <button type="button" class="btn-soft" id="dDropped">Dropped</button>
-              <button type="button" class="btn-soft" id="dTrailerBtn">Watch Trailer</button>
-            </div>
-            <div class="note-box">
-              <input type="text" id="dNote" value="${esc(rec.note || "")}" placeholder="Personal note (e.g., Watched 2x — great background show)">
-              <button type="button" class="btn-soft" id="dSaveNote">Save Note</button>
-            </div>
+      <article class="card" tabindex="0" data-key="${key}">
+        <div class="card-poster-wrap" data-open="#/${mt}/${item.id}">
+          ${poster ? `<img class="card-poster" src="${esc(poster)}" alt="${esc(getTitle(item))}" loading="lazy" />` : ''}
+          <div class="card-badges">
+            <span class="badge ${v.cls}" data-dtdd-key="${key}">${esc(v.label)}</span>
+            ${isWD ? '<span class="badge badge-safe">Watched</span>' : (isWL ? '<span class="badge badge-neutral">Watchlist</span>' : '')}
           </div>
         </div>
-      </div>
-
-      <div id="trailerBox" hidden>
-        <h3>Trailer</h3>
-        ${trailerKey
-          ? `<div class="embed-frame"><iframe src="https://www.youtube-nocookie.com/embed/${esc(trailerKey)}" allowfullscreen title="Trailer"></iframe></div>`
-          : `<div class="empty">No trailer available.</div>`}
-      </div>
-
-      <section class="player-panel" aria-label="Watch Now Player">
-        <div class="sec-hd">
-          <h3>Watch Now</h3>
-          <span class="muted" id="activeServerStatus">Active: —</span>
+        <div class="card-body">
+          <div class="card-title" data-open="#/${mt}/${item.id}">${esc(getTitle(item))}</div>
+          <div class="card-meta"><span>${getYear(item)}</span><span>★ ${(Number(item.vote_average) || 0).toFixed(1)}</span></div>
+          <div class="card-actions">
+            <button class="btn btn-sm" data-act="watchlist" data-key="${key}">${isWL ? '− WL' : '+ WL'}</button>
+            <button class="btn btn-sm" data-act="watched" data-key="${key}">${isWD ? '✓ Seen' : 'Seen'}</button>
+            <button class="btn btn-sm" data-act="shortlist" data-key="${key}">${isSL ? '− SL' : '+ SL'}</button>
+            <button class="btn btn-sm" data-act="compare" data-key="${key}">⇄</button>
+          </div>
         </div>
-        <div class="player-note" id="playerMetaNote"></div>
-        <div class="player-bar">
-          <select id="serverSelect" class="ctrl" aria-label="Embed server"></select>
-          <button type="button" class="btn-main" id="testSkipBtn">Test / Skip (S)</button>
-          <button type="button" class="btn-soft" id="resetFlagsBtn">Reset Skipped</button>
-          <span id="tvEpisodeControls" class="tv-inline" hidden>
-            <select id="seasonSelect" class="ctrl" aria-label="Season"></select>
-            <select id="episodeSelect" class="ctrl" aria-label="Episode"></select>
-          </span>
-          <input type="text" id="watchSiteInput" class="ctrl" placeholder="Override host or {tmdbId} template">
-          <button type="button" class="btn-soft" id="saveWatchSiteBtn">Apply Override</button>
-          <button type="button" class="btn-soft" id="resetOverrideBtn">Reset Override</button>
-          <button type="button" class="btn-soft" id="copyEmbedBtn">Copy Embed URL</button>
-          <a id="openPlayerTab" class="btn-soft" target="_blank" rel="noopener">Open in new tab</a>
+      </article>`;
+  }
+
+  function findItemByKey(key) {
+    const st = S.getState();
+    const pools = [session.catalog, st.watchlist, st.watched, st.prefs.shortlist];
+    for (const p of pools) {
+      const hit = p.find(i => S.canonicalKey(getMediaType(i), i.id) === key);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function bindCards(root) {
+    $$('[data-open]', root).forEach(el => {
+      el.addEventListener('click', () => { location.hash = el.dataset.open; });
+    });
+    $$('[data-act]', root).forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const item = findItemByKey(btn.dataset.key);
+        if (!item) return;
+        if (btn.dataset.act === 'compare') toggleCompare(item);
+        else toggleInList(btn.dataset.act, item);
+        renderRoute();
+      });
+    });
+
+    // Viewport/hover DTDD pre-check
+    if ('IntersectionObserver' in window) {
+      const io = new IntersectionObserver((entries) => {
+        entries.forEach(en => {
+          if (en.isIntersecting) {
+            const item = findItemByKey(en.target.dataset.key);
+            if (item) enqueueDtdd(item);
+            io.unobserve(en.target);
+          }
+        });
+      }, { rootMargin: '120px' });
+      $$('.card', root).forEach(card => {
+        io.observe(card);
+        card.addEventListener('mouseenter', () => {
+          const item = findItemByKey(card.dataset.key);
+          if (item) enqueueDtdd(item);
+        });
+      });
+    }
+  }
+
+  function applyFilters(list) {
+    const f = session.filters;
+    const st = S.getState();
+    return list.filter(item => {
+      const genres = item.genre_ids || (item.genres ? item.genres.map(g => g.id) : []);
+      if (f.genre && !genres.includes(Number(f.genre))) return false;
+      if (f.runtimeCap && item.runtime && Number(item.runtime) > Number(f.runtimeCap)) return false;
+      if (f.language && (item.original_language || '') !== f.language) return false;
+      if (f.decade) {
+        const y = Number(getYear(item));
+        const start = Number(f.decade);
+        if (!y || y < start || y >= start + 10) return false;
+      }
+      if (f.minVotes && (Number(item.vote_count) || 0) < Number(f.minVotes)) return false;
+      if (f.hideSeen && inList(st.watched, item)) return false;
+      return true;
+    });
+  }
+
+  async function ensureCatalog() {
+    if (session.catalog.length) return;
+    try {
+      const data = await tmdbFetch('/trending');
+      const items = Array.isArray(data) ? data : (data.results || []);
+      const seen = new Set();
+      session.catalog = items.filter(i => {
+        const k = S.canonicalKey(getMediaType(i), i.id);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+    } catch {
+      session.catalog = [];
+    }
+  }
+
+  async function renderHome() {
+    await ensureCatalog();
+    session.shelfShown.clear();
+    const st = S.getState();
+    const filtered = applyFilters(session.catalog);
+
+    // Cross-shelf suppression
+    const takeUnique = (items, n) => {
+      const out = [];
+      for (const i of items) {
+        const k = S.canonicalKey(getMediaType(i), i.id);
+        if (session.shelfShown.has(k)) continue;
+        session.shelfShown.add(k);
+        out.push(i);
+        if (out.length >= n) break;
+      }
+      return out;
+    };
+
+    const shelfA = takeUnique(filtered, 12);
+    const shelfB = takeUnique(filtered.filter(i => (Number(i.vote_average) || 0) >= 7.0), 12);
+
+    const presetsHtml = st.prefs.presets.map(p =>
+      `<button class="chip" data-preset="${esc(p.id)}">${esc(p.name)}</button>`
+    ).join('');
+
+    $('#appMain').innerHTML = `
+      <section class="section">
+        <div class="section-header">
+          <h2>Discover</h2>
+          <button id="btnSavePreset" class="btn btn-sm">+ Save Current Preset</button>
         </div>
-        <div id="flaggedServerBar" class="flags" aria-live="polite"></div>
-        <div class="embed-frame">
-          <iframe id="watchIframe" allowfullscreen referrerpolicy="no-referrer" title="Video Player"></iframe>
+        <div class="chips">${presetsHtml}</div>
+        <div class="filters-panel">
+          <div class="field"><label>Genre</label>
+            <select id="fGenre"><option value="">Any</option>${GENRES.map(g => `<option value="${g.id}" ${Number(session.filters.genre) === g.id ? 'selected' : ''}>${g.name}</option>`).join('')}</select>
+          </div>
+          <div class="field"><label>Max Runtime</label><input id="fRuntime" type="number" placeholder="120" value="${esc(session.filters.runtimeCap)}" style="width:90px" /></div>
+          <div class="field"><label>Language</label><input id="fLang" type="text" placeholder="en, ja, fr" value="${esc(session.filters.language)}" style="width:90px" /></div>
+          <div class="field"><label>Decade</label>
+            <select id="fDecade"><option value="">Any</option>${[2020, 2010, 2000, 1990, 1980].map(d => `<option value="${d}" ${Number(session.filters.decade) === d ? 'selected' : ''}>${d}s</option>`).join('')}</select>
+          </div>
+          <div class="field"><label>Min Votes</label><input id="fVotes" type="number" placeholder="200" value="${esc(session.filters.minVotes)}" style="width:95px" /></div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:.86rem;padding-bottom:6px">
+            <input id="fHideSeen" type="checkbox" ${session.filters.hideSeen ? 'checked' : ''} /> Hide Seen
+          </label>
+          <button id="btnClearFilters" class="btn btn-sm">Clear</button>
         </div>
       </section>
 
-      <h3>Cast</h3>
-      <div class="cast-row">${castHtml || '<div class="empty">No cast listed.</div>'}</div>
+      <section class="section">
+        <div class="section-header"><h2>Trending Now</h2></div>
+        <div class="grid">${shelfA.length ? shelfA.map(cardHtml).join('') : '<p class="muted">Connect your TMDB proxy in <code>app.js</code> or broaden your filters.</p>'}</div>
+      </section>
 
-      <div class="sec-hd">
-        <h3>More Like This</h3>
-        <div class="pills" id="recFilterPills">
-          <button type="button" class="pill on" data-r="all">All</button>
-          <button type="button" class="pill" data-r="Recommended">Recommendations</button>
-          <button type="button" class="pill" data-r="Similar">Similar</button>
-        </div>
-      </div>
-      <div id="detailRecs" class="grid"></div>
+      ${shelfB.length ? `
+      <section class="section">
+        <div class="section-header"><h2>High-Rated (No Repeats)</h2></div>
+        <div class="grid">${shelfB.map(cardHtml).join('')}</div>
+      </section>` : ''}
     `;
 
-    const allRecs = d.recommendations || [];
-    renderGrid("detailRecs", allRecs, { showCrossCheck: true });
-    $("recFilterPills").querySelectorAll(".pill").forEach(b => {
-      b.onclick = () => {
-        $("recFilterPills").querySelectorAll(".pill").forEach(x => x.classList.remove("on"));
-        b.classList.add("on");
-        const mode = b.dataset.r;
-        renderGrid("detailRecs", mode === "all" ? allRecs : allRecs.filter(x => (x.badges || []).includes(mode)), { showCrossCheck: true });
+    const syncFilters = () => {
+      session.filters = {
+        genre: $('#fGenre').value,
+        runtimeCap: $('#fRuntime').value,
+        language: $('#fLang').value.trim().toLowerCase(),
+        decade: $('#fDecade').value,
+        minVotes: $('#fVotes').value,
+        hideSeen: $('#fHideSeen').checked
       };
+      renderHome();
+    };
+    ['#fGenre', '#fRuntime', '#fLang', '#fDecade', '#fVotes', '#fHideSeen'].forEach(sel => $(sel).addEventListener('change', syncFilters));
+    $('#btnClearFilters').addEventListener('click', () => {
+      session.filters = { genre: '', runtimeCap: '', language: '', decade: '', minVotes: '', hideSeen: false };
+      renderHome();
+    });
+    $('#btnSavePreset').addEventListener('click', () => {
+      const name = prompt('Preset name:');
+      if (!name) return;
+      st.prefs.presets.push({ id: `p_${Date.now()}`, name: name.trim(), ...session.filters });
+      S.touch(); updateChrome(); renderHome();
+    });
+    $$('[data-preset]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = st.prefs.presets.find(x => x.id === btn.dataset.preset);
+        if (!p) return;
+        session.filters = { genre: p.genre || '', runtimeCap: p.runtimeCap || '', language: p.language || '', decade: p.decade || '', minVotes: p.minVotes || '', hideSeen: !!p.hideSeen };
+        renderHome();
+      });
     });
 
-    if ($("collBtn")) {
-      $("collBtn").onclick = () => {
-        $("searchInput").value = d.belongs_to_collection.name;
-        $("searchForm").dispatchEvent(new Event("submit"));
-      };
-    }
-
-    mountMediaPlayer(d, type);
-
-    const item = { id: d.id, media_type: type, title: d.title, poster_path: d.poster_path, release_date: d.release_date, vote_average: d.vote_average, genre_ids: d.genre_ids };
-    $("dAddWl").onclick = () => { window.CCWIStorage.moveToWatchlist(item); refreshAll(); toast("Added to Watchlist"); };
-    $("dMarkWd").onclick = () => { window.CCWIStorage.moveToWatched(item); refreshAll(); toast("Marked Watched"); };
-    $("dLoved").onclick = () => { window.CCWIStorage.setWatchedFlag(item, "loved"); refreshAll(); toast("Toggled Loved"); };
-    $("dDropped").onclick = () => { window.CCWIStorage.setWatchedFlag(item, "dropped"); refreshAll(); toast("Toggled Dropped"); };
-    $("dSaveNote").onclick = () => { window.CCWIStorage.setNote(item, $("dNote").value); refreshAll(); toast("Note saved"); };
-    $("dTrailerBtn").onclick = () => { $("trailerBox").hidden = !$("trailerBox").hidden; };
+    bindCards($('#appMain'));
   }
 
-  async function renderPerson(id) {
-    showView("view-person");
-    $("personMount").innerHTML = `<div class="empty">Loading actor...</div>`;
-    const p = await api("/person", { id });
-    let filter = "all";
+  function renderListPage(title, items, emptyMsg) {
+    $('#appMain').innerHTML = `
+      <section class="section">
+        <div class="section-header"><h2>${esc(title)} (${items.length})</h2></div>
+        ${items.length ? `<div class="grid">${items.map(cardHtml).join('')}</div>` : `<p class="muted">${esc(emptyMsg)}</p>`}
+      </section>`;
+    bindCards($('#appMain'));
+  }
 
-    $("personMount").innerHTML = `
+  async function renderPickPage() {
+    await ensureCatalog();
+    const st = S.getState();
+    const wlKeys = new Set(st.watchlist.map(i => S.canonicalKey(getMediaType(i), i.id)));
+    const pool = session.catalog.filter(i => !session.vetoedKeys.has(S.canonicalKey(getMediaType(i), i.id)));
+    const picks = R.pickThree(pool, wlKeys, st.watched);
+    const pair = R.pairDoubleFeature(st.watchlist.length >= 2 ? st.watchlist : session.catalog, 210);
+
+    $('#appMain').innerHTML = `
+      <section class="section">
+        <div class="section-header">
+          <h2>Pick For Us — Eliminate &amp; Narrow</h2>
+          <button id="btnResetVetoes" class="btn btn-sm">Reset Vetoes</button>
+        </div>
+        <p class="muted">Strictly outside your Watchlist. Ranked with deterministic rules-based scoring (genre overlap, Bayesian rating, recency, MMR diversity).</p>
+        <div class="grid grid-3">
+          ${picks.length ? picks.map(p => `
+            <div class="panel">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                <span class="badge badge-neutral">${esc(p.slot)}</span>
+                <button class="btn btn-sm btn-danger" data-veto="${S.canonicalKey(getMediaType(p.item), p.item.id)}">Veto</button>
+              </div>
+              ${cardHtml(p.item)}
+              <p class="muted" style="margin:8px 0 0">${esc(p.reason)}</p>
+            </div>`).join('') : '<p class="muted">No eligible titles outside Watchlist.</p>'}
+        </div>
+      </section>
+
+      <section class="panel">
+        <h3>Double-Feature Runtime Budget</h3>
+        <div style="display:flex;gap:8px;align-items:end;margin-bottom:10px">
+          <div class="field"><label>Target evening (minutes)</label><input id="dfBudget" type="number" value="210" style="width:110px" /></div>
+          <button id="btnCalcDf" class="btn btn-sm btn-primary">Pair Titles</button>
+        </div>
+        <div id="dfResult" class="muted">${pair ? `${esc(getTitle(pair.first))} (${pair.first.runtime}m) + ${esc(getTitle(pair.second))} (${pair.second.runtime}m) = <strong>${pair.totalMinutes} min</strong>` : 'Add runtime info on two titles to generate a pairing.'}</div>
+      </section>`;
+
+    $('#btnResetVetoes').addEventListener('click', () => { session.vetoedKeys.clear(); renderPickPage(); });
+    $$('[data-veto]').forEach(btn => btn.addEventListener('click', () => { session.vetoedKeys.add(btn.dataset.veto); renderPickPage(); }));
+    $('#btnCalcDf').addEventListener('click', () => {
+      const budget = Number($('#dfBudget').value) || 210;
+      const p = R.pairDoubleFeature(st.watchlist.length >= 2 ? st.watchlist : session.catalog, budget);
+      $('#dfResult').innerHTML = p
+        ? `${esc(getTitle(p.first))} (${p.first.runtime}m) + ${esc(getTitle(p.second))} (${p.second.runtime}m) = <strong>${p.totalMinutes} min</strong> (diff: ${p.diff}m)`
+        : 'Not enough titles with runtime data.';
+    });
+    bindCards($('#appMain'));
+  }
+
+  function renderComparePage() {
+    const items = session.compareKeys.map(findItemByKey).filter(Boolean);
+    $('#appMain').innerHTML = `
+      <section class="section">
+        <div class="section-header">
+          <h2>Side-by-Side Compare</h2>
+          <button id="btnClearCompare" class="btn btn-sm">Clear</button>
+        </div>
+        ${items.length < 2 ? '<p class="muted">Click <code>⇄</code> on two cards anywhere in the app to compare them side by side.</p>' : `
+        <table class="table">
+          <thead><tr><th>Field</th><th>${esc(getTitle(items[0]))}</th><th>${esc(getTitle(items[1]))}</th></tr></thead>
+          <tbody>
+            <tr><td>Year</td><td>${getYear(items[0])}</td><td>${getYear(items[1])}</td></tr>
+            <tr><td>Runtime</td><td>${items[0].runtime ? `${items[0].runtime} min` : '—'}</td><td>${items[1].runtime ? `${items[1].runtime} min` : '—'}</td></tr>
+            <tr><td>TMDB Rating</td><td>${(Number(items[0].vote_average) || 0).toFixed(1)}</td><td>${(Number(items[1].vote_average) || 0).toFixed(1)}</td></tr>
+            <tr><td>Animal-Harm Verdict</td>
+              <td>${esc(computeDtddVerdict(S.canonicalKey(getMediaType(items[0]), items[0].id), S.getDtddCache()[S.canonicalKey(getMediaType(items[0]), items[0].id)]).label)}</td>
+              <td>${esc(computeDtddVerdict(S.canonicalKey(getMediaType(items[1]), items[1].id), S.getDtddCache()[S.canonicalKey(getMediaType(items[1]), items[1].id)]).label)}</td>
+            </tr>
+          </tbody>
+        </table>`}
+      </section>`;
+    $('#btnClearCompare').addEventListener('click', () => { session.compareKeys = []; updateChrome(); renderComparePage(); });
+  }
+
+  async function renderDetail(mediaType, id) {
+    const key = S.canonicalKey(mediaType, id);
+    const st = S.getState();
+    let item = findItemByKey(key);
+    try {
+      const fresh = await tmdbFetch(`/details?type=${mediaType}&id=${id}`);
+      if (fresh && fresh.id) item = { ...item, ...fresh, media_type: mediaType };
+    } catch {}
+    if (!item) item = { id: Number(id), media_type: mediaType, title: `${mediaType.toUpperCase()} #${id}` };
+
+    const dtdd = S.getDtddCache()[key];
+    const verdict = computeDtddVerdict(key, dtdd);
+    const timestamps = extractTimestamps(dtdd && dtdd.comments ? dtdd.comments : []);
+    const resume = st.resume[key] || { serverId: 'vidfast', season: 1, episode: 1, note: '' };
+    const servers = rankServers();
+    const activeServer = servers[session.currentServerIdx % servers.length];
+    const embedUrl = buildEmbedUrl(activeServer, mediaType, id, resume.season, resume.episode);
+
+    const ratingRec = st.prefs.ratings[key] || { chelsea: '', partner: '', rewatch: false };
+    const noteRec = st.prefs.notes[key] || { text: '' };
+    const isWatched = inList(st.watched, item);
+    const checkedEps = new Set(st.prefs.episodeChecks[key] || []);
+
+    // Franchise / collection progress
+    const colParts = item.belongs_to_collection && Array.isArray(item.belongs_to_collection.parts) ? item.belongs_to_collection.parts : [];
+    const colSeen = colParts.filter(p => st.watched.some(w => S.canonicalKey('movie', w.id) === S.canonicalKey('movie', p.id))).length;
+
+    $('#appMain').innerHTML = `
       <div class="detail-hero">
-        <div class="detail-main">
-          <img class="detail-poster" src="${p.profile_path ? PROFILE_IMG + p.profile_path : ""}" alt="${esc(p.name)}">
-          <div>
-            <h2>${esc(p.name)}</h2>
-            <div class="card-meta">${esc(p.known_for_department || "Actor")} • ${esc(p.birthday || "")} ${esc(p.place_of_birth || "")}</div>
-            <p>${esc(p.biography || "No biography available.")}</p>
-            <div class="pills" id="personTabs">
-              <button type="button" class="pill on" data-t="all">All</button>
-              <button type="button" class="pill" data-t="movie">Movies</button>
-              <button type="button" class="pill" data-t="tv">TV Shows</button>
+        <img class="detail-poster" src="${item.poster_path ? esc(CONFIG.IMG_BASE + item.poster_path) : ''}" alt="${esc(getTitle(item))}" />
+        <div>
+          <h1 style="margin:0 0 6px">${esc(getTitle(item))} <span class="muted">(${getYear(item)})</span></h1>
+          <p class="muted">${mediaType === 'tv' ? 'TV Series' : 'Movie'} · ${item.runtime ? `${item.runtime} min · ` : ''}★ ${(Number(item.vote_average) || 0).toFixed(1)}</p>
+          <p>${esc(item.overview || 'No overview available.')}</p>
+
+          <div class="dtdd-banner dtdd-${verdict.level}">
+            <strong>Animal-Harm Safety: ${esc(verdict.label)}</strong>
+            <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
+              <button class="btn btn-sm" data-safety="vetted_safe">Lock: Vetted Safe</button>
+              <button class="btn btn-sm" data-safety="skip">Lock: Skip</button>
+              <button class="btn btn-sm" data-safety="">Clear Lock</button>
             </div>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            <button id="dBtnWL" class="btn btn-sm">${inList(st.watchlist, item) ? '− Watchlist' : '+ Watchlist'}</button>
+            <button id="dBtnWD" class="btn btn-sm btn-primary">${isWatched ? '✓ Watched' : 'Mark Watched'}</button>
+            <button id="dBtnSL" class="btn btn-sm">${inList(st.prefs.shortlist, item) ? '− Shortlist' : '+ Shortlist'}</button>
+            <button id="dBtnCmp" class="btn btn-sm">Compare</button>
           </div>
         </div>
       </div>
-      <div id="personCredits" class="grid"></div>
+
+      <section class="panel">
+        <h3>Player</h3>
+        <div class="player-controls">
+          <select id="serverSelect">${servers.map((s, i) => `<option value="${i}" ${i === session.currentServerIdx % servers.length ? 'selected' : ''}>${esc(s.name)} (rel ${s.score})</option>`).join('')}</select>
+          <button id="btnSkipServer" class="btn btn-sm">Skip Server (S)</button>
+          <button id="btnMarkServerOk" class="btn btn-sm">Works ✓</button>
+          <input id="watchSiteInput" type="text" placeholder="Manual domain override" value="${esc(st.watchSite)}" style="padding:5px 8px;border-radius:6px;border:1px solid var(--border);min-width:190px" />
+          <a id="btnOpenExt" class="btn btn-sm" href="${esc(embedUrl)}" target="_blank" rel="noopener">Open Tab ↗</a>
+          <button id="btnCopyEmbed" class="btn btn-sm">Copy URL</button>
+        </div>
+        <div class="player-wrap"><iframe id="playerFrame" src="${esc(embedUrl)}" allowfullscreen loading="lazy"></iframe></div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px">
+          ${mediaType === 'tv' ? `
+            <label class="muted">S <input id="resSeason" type="number" min="1" value="${resume.season}" style="width:54px" /></label>
+            <label class="muted">E <input id="resEp" type="number" min="1" value="${resume.episode}" style="width:54px" /></label>` : ''}
+          <input id="resNote" type="text" placeholder="Resume note (e.g. 42:15)" value="${esc(resume.note || '')}" style="flex:1;min-width:180px;padding:5px 8px;border-radius:6px;border:1px solid var(--border)" />
+          <button id="btnSaveResume" class="btn btn-sm">Save Resume</button>
+        </div>
+
+        <div style="margin-top:12px">
+          <strong>Timestamp Skip Sheet</strong>
+          ${timestamps.length ? `<ul>${timestamps.map(t => `<li><code>${esc(t.times.join(', '))}</code> — ${esc(t.text)}</li>`).join('')}</ul>` : '<p class="muted" style="margin:4px 0 0">No DTDD timestamps reported yet.</p>'}
+        </div>
+      </section>
+
+      ${mediaType === 'tv' ? `
+      <section class="panel">
+        <div class="section-header">
+          <h3>Episode Watch Checklist</h3>
+          <div style="display:flex;gap:6px">
+            <button id="btnNextEp" class="btn btn-sm btn-primary">Next Unwatched</button>
+            <button id="btnRandEp" class="btn btn-sm">Random Episode</button>
+          </div>
+        </div>
+        <div class="episode-grid">
+          ${Array.from({ length: 12 }, (_, idx) => {
+            const ep = idx + 1;
+            const epKey = `${resume.season}:${ep}`;
+            const done = checkedEps.has(epKey);
+            return `<label class="ep-item ${done ? 'done' : ''} ${ep === Number(resume.episode) ? 'active' : ''}">
+              <input type="checkbox" data-ep="${epKey}" ${done ? 'checked' : ''} /> S${resume.season}E${ep}
+            </label>`;
+          }).join('')}
+        </div>
+      </section>` : ''}
+
+      <section class="panel">
+        <h3>Ratings &amp; Spoiler-Gated Notes</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:10px">
+          <div class="field"><label>Chelsea (1–10)</label><input id="rateChelsea" type="number" min="1" max="10" value="${esc(ratingRec.chelsea)}" style="width:80px" /></div>
+          <div class="field"><label>Partner (1–10)</label><input id="ratePartner" type="number" min="1" max="10" value="${esc(ratingRec.partner)}" style="width:80px" /></div>
+          <label style="display:flex;align-items:center;gap:6px;padding-bottom:6px"><input id="rateRewatch" type="checkbox" ${ratingRec.rewatch ? 'checked' : ''} /> Would Rewatch</label>
+          <button id="btnSaveRatings" class="btn btn-sm">Save Ratings</button>
+        </div>
+        <div>
+          <button id="btnToggleNote" class="btn btn-sm">${isWatched ? 'Edit Personal Note' : 'Reveal Spoiler-Gated Note'}</button>
+          <div id="noteWrap" class="${isWatched ? '' : 'hidden'}" style="margin-top:8px">
+            <textarea id="noteText" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border)" placeholder="Personal notes (hidden until watched or revealed)...">${esc(noteRec.text)}</textarea>
+            <button id="btnSaveNote" class="btn btn-sm" style="margin-top:6px">Save Note</button>
+          </div>
+        </div>
+      </section>
+
+      ${colParts.length ? `
+      <section class="panel">
+        <h3>Franchise Progress: ${colSeen} of ${colParts.length}</h3>
+        <div class="chips">${colParts.map(p => `<a class="chip" href="#/movie/${p.id}">${esc(p.title)}</a>`).join('')}</div>
+      </section>` : ''}
     `;
 
-    const draw = () => renderGrid("personCredits", filter === "all" ? p.credits : (p.credits || []).filter(c => c.media_type === filter), { showCrossCheck: true });
-    draw();
-    $("personTabs").querySelectorAll(".pill").forEach(b => {
-      b.onclick = () => { $("personTabs").querySelectorAll(".pill").forEach(x => x.classList.remove("on")); b.classList.add("on"); filter = b.dataset.t; draw(); };
+    $('#dBtnWL').addEventListener('click', () => { toggleInList('watchlist', item); renderDetail(mediaType, id); });
+    $('#dBtnWD').addEventListener('click', () => { toggleInList('watched', item); renderDetail(mediaType, id); });
+    $('#dBtnSL').addEventListener('click', () => { toggleInList('shortlist', item); renderDetail(mediaType, id); });
+    $('#dBtnCmp').addEventListener('click', () => toggleCompare(item));
+
+    $$('[data-safety]').forEach(b => b.addEventListener('click', () => {
+      if (b.dataset.safety) st.prefs.safetyOverrides[key] = b.dataset.safety;
+      else delete st.prefs.safetyOverrides[key];
+      S.touch(); updateChrome(); renderDetail(mediaType, id);
+    }));
+
+    $('#serverSelect').addEventListener('change', (e) => {
+      session.currentServerIdx = Number(e.target.value);
+      renderDetail(mediaType, id);
     });
-  }
-
-  function renderHome() {
-    const resumeList = Object.values(window.CCWIStorage.getResumeMap())
-      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-      .slice(0, 6);
-    renderGrid("resumeGrid", resumeList, { resume: true, empty: "Start watching a movie or show to see Continue Watching here." });
-
-    const combined = [...state.today, ...state.recent, ...state.upcoming, ...state.discover];
-    const rec = window.CCWIRecommender.recommend(combined, state.genreMap, state.mood);
-    $("recNote").textContent = rec.hasHistory ? "Based on watched & loved genres" : "Trending starter picks";
-    renderGrid("recGrid", rec.items, { reason: true, showCrossCheck: true });
-    renderGrid("homeTodayGrid", state.today.slice(0, 6), { showCrossCheck: true });
-    renderGrid("homeRecentGrid", state.recent.slice(0, 6), { showCrossCheck: true });
-    renderGrid("homeUpcomingGrid", state.upcoming.slice(0, 6), { showCrossCheck: true });
-  }
-
-  function renderToday() { renderGrid("todayGrid", state.todayFilter === "all" ? state.today : state.today.filter(i => i.media_type === state.todayFilter), { showCrossCheck: true }); }
-  function renderRecent() { renderGrid("recentGrid", state.recentBadge === "all" ? state.recent : state.recent.filter(i => (i.badges || []).includes(state.recentBadge)), { showCrossCheck: true }); }
-  function renderUpcoming() { renderGrid("upcomingGrid", state.upcoming, { showCrossCheck: true }); }
-
-  function renderGenres() {
-    const prefs = window.CCWIStorage.getV2Prefs();
-    $("hideQueuedChk").checked = Boolean(prefs.hideQueued);
-    $("hideWatchedChk").checked = Boolean(prefs.hideWatched);
-
-    const bar = $("genreChips");
-    bar.innerHTML = "";
-    for (const g of state.genres) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = `pill ${state.selectedGenres.has(g.id) ? "on" : ""}`;
-      b.textContent = g.name;
-      b.onclick = async () => {
-        if (state.selectedGenres.has(g.id)) state.selectedGenres.delete(g.id);
-        else state.selectedGenres.add(g.id);
-        await loadDiscover(false);
-        renderGenres();
+    $('#btnSkipServer').addEventListener('click', () => {
+      S.recordServerOutcome(activeServer.id, false);
+      session.currentServerIdx++;
+      toast(`Skipped ${activeServer.name}`);
+      renderDetail(mediaType, id);
+    });
+    $('#btnMarkServerOk').addEventListener('click', () => {
+      S.recordServerOutcome(activeServer.id, true);
+      toast(`Recorded success for ${activeServer.name}`);
+      renderDetail(mediaType, id);
+    });
+    $('#watchSiteInput').addEventListener('change', (e) => {
+      st.watchSite = e.target.value.trim();
+      S.touch(); updateChrome(); renderDetail(mediaType, id);
+    });
+    $('#btnCopyEmbed').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(embedUrl); toast('Embed URL copied'); } catch { toast('Copy failed'); }
+    });
+    $('#btnSaveResume').addEventListener('click', () => {
+      st.resume[key] = {
+        serverId: activeServer.id,
+        season: $('#resSeason') ? Number($('#resSeason').value) || 1 : 1,
+        episode: $('#resEp') ? Number($('#resEp').value) || 1 : 1,
+        note: $('#resNote').value.trim()
       };
-      bar.appendChild(b);
-    }
-
-    const wl = window.CCWIStorage.getWatchlist();
-    const wd = window.CCWIStorage.getWatched();
-    const visible = state.discover.filter(item => {
-      if (prefs.hideQueued && wl[item.key]) return false;
-      if (prefs.hideWatched && wd[item.key]) return false;
-      return true;
+      S.touch(); updateChrome(); toast('Resume memory updated in draft');
     });
 
-    renderGrid("discoverGrid", visible, { showCrossCheck: true, empty: "No matching titles with current filters." });
-    $("loadMoreBtn").hidden = !state.discoverHasMore || !state.discover.length;
-    $("resetFiltersBtn").hidden = state.discoverHasMore || !state.discover.length;
-  }
-
-  function renderWatchlist() {
-    const typeF = $("wlTypeFilter").value;
-    const tagF = $("wlTagFilter").value;
-    const sort = $("wlSort").value;
-    let list = Object.values(window.CCWIStorage.getWatchlist());
-    if (typeF !== "all") list = list.filter(i => i.media_type === typeF);
-    if (tagF !== "all") list = list.filter(i => (i.tags || []).includes(tagF));
-    list.sort((a, b) => sort === "title" ? a.title.localeCompare(b.title) : (b.addedAt || 0) - (a.addedAt || 0));
-    renderGrid("watchlistGrid", list, { empty: "Watchlist is empty." });
-  }
-
-  function renderWatched() {
-    const typeF = $("wdTypeFilter").value;
-    const flagF = $("wdFlagFilter").value;
-    const sort = $("wdSort").value;
-    let list = Object.values(window.CCWIStorage.getWatched());
-    if (typeF !== "all") list = list.filter(i => i.media_type === typeF);
-    if (flagF !== "all") list = list.filter(i => i.flag === flagF);
-    list.sort((a, b) => sort === "title" ? a.title.localeCompare(b.title) : (b.watchedAt || 0) - (a.watchedAt || 0));
-    renderGrid("watchedGrid", list, { empty: "No watched titles yet." });
-  }
-
-  function refreshAll() {
-    syncCounts();
-    renderHome();
-    renderToday();
-    renderRecent();
-    renderUpcoming();
-    renderGenres();
-    renderWatchlist();
-    renderWatched();
-  }
-
-  async function loadDiscover(append) {
-    if (!append) {
-      state.discoverBatch = 1;
-      state.discover = [];
-      state.discoverSeen = new Set();
-      state.discoverHasMore = true;
-    }
-
-    const rawYear = (state.genreYear || "").trim();
-    const isYear = /^\d{4}$/.test(rawYear);
-    const isDecade = /^\d{4}s$/.test(rawYear);
-
-    const data = await api("/discover", {
-      type: state.genreType,
-      genres: Array.from(state.selectedGenres).join(","),
-      logic: state.genreLogic,
-      sort: state.genreSort,
-      year: isYear ? rawYear : "",
-      decade: isDecade ? rawYear : "",
-      min_votes: state.genreMinVotes || "",
-      batch: state.discoverBatch
-    });
-
-    let added = 0;
-    for (const item of data.results || []) {
-      const k = item.key || `${item.media_type}:${item.id}`;
-      if (state.discoverSeen.has(k)) continue;
-      state.discoverSeen.add(k);
-      state.discover.push({ ...item, key: k });
-      added += 1;
-    }
-
-    state.discoverHasMore = Boolean(data.has_more) && added > 0;
-  }
-
-  function showView(id) {
-    if (id !== "view-detail" && typeof state.cleanupPlayer === "function") state.cleanupPlayer();
-    document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== id; });
-  }
-
-  async function route() {
-    const h = location.hash || "#home";
-    const mTitle = h.match(/^#\/(movie|tv)\/(\d+)$/);
-    if (mTitle) return renderDetail(mTitle[1], Number(mTitle[2]));
-    const mPerson = h.match(/^#\/person\/(\d+)$/);
-    if (mPerson) return renderPerson(Number(mPerson[1]));
-    const name = h.replace(/^#/, "") || "home";
-    state.lastListRoute = `#${name}`;
-    document.querySelectorAll(".tab").forEach(a => a.classList.toggle("on", a.dataset.route === name));
-    showView(`view-${name}`);
-  }
-
-  function bindEvents() {
-    window.addEventListener("hashchange", route);
-    $("backBtn").onclick = () => { location.hash = state.lastListRoute; };
-    $("personBackBtn").onclick = () => { history.length > 1 ? history.back() : (location.hash = state.lastListRoute); };
-
-    document.addEventListener("keydown", (e) => {
-      const tag = (e.target.tagName || "").toLowerCase();
-      const typing = tag === "input" || tag === "textarea" || tag === "select";
-      if (e.key === "/" && !typing) {
-        e.preventDefault();
-        $("searchInput").focus();
-      } else if (e.key === "Escape") {
-        if (!$("view-detail").hidden) $("backBtn").click();
-        else if (!$("view-person").hidden) $("personBackBtn").click();
-      } else if ((e.key === "s" || e.key === "S") && !typing && !$("view-detail").hidden && $("testSkipBtn")) {
-        $("testSkipBtn").click();
-      }
-    });
-
-    $("moodChips").querySelectorAll(".pill").forEach(b => {
-      b.onclick = () => {
-        $("moodChips").querySelectorAll(".pill").forEach(x => x.classList.remove("on"));
-        b.classList.add("on");
-        state.mood = b.dataset.mood;
-        renderHome();
-      };
-    });
-
-    $("todayFilter").querySelectorAll(".pill").forEach(b => {
-      b.onclick = () => { $("todayFilter").querySelectorAll(".pill").forEach(x => x.classList.remove("on")); b.classList.add("on"); state.todayFilter = b.dataset.f; renderToday(); };
-    });
-    $("recentFilter").querySelectorAll(".pill").forEach(b => {
-      b.onclick = () => { $("recentFilter").querySelectorAll(".pill").forEach(x => x.classList.remove("on")); b.classList.add("on"); state.recentBadge = b.dataset.b; renderRecent(); };
-    });
-
-    $("genreType").onchange = async (e) => { state.genreType = e.target.value; await loadDiscover(false); renderGenres(); };
-    $("genreLogic").onchange = async (e) => { state.genreLogic = e.target.value; await loadDiscover(false); renderGenres(); };
-    $("genreSort").onchange = async (e) => { state.genreSort = e.target.value; await loadDiscover(false); renderGenres(); };
-    $("genreYear").onchange = async (e) => { state.genreYear = e.target.value; await loadDiscover(false); renderGenres(); };
-    $("genreMinVotes").onchange = async (e) => { state.genreMinVotes = Number(e.target.value || 0); await loadDiscover(false); renderGenres(); };
-    $("hideQueuedChk").onchange = (e) => { window.CCWIStorage.setV2Prefs({ hideQueued: e.target.checked }); renderGenres(); };
-    $("hideWatchedChk").onchange = (e) => { window.CCWIStorage.setV2Prefs({ hideWatched: e.target.checked }); renderGenres(); };
-    $("loadMoreBtn").onclick = async () => { state.discoverBatch += 1; await loadDiscover(true); renderGenres(); };
-    $("resetFiltersBtn").onclick = async () => {
-      state.selectedGenres.clear();
-      state.genreType = "all"; state.genreLogic = "or"; state.genreSort = "popularity.desc"; state.genreYear = ""; state.genreMinVotes = 0;
-      $("genreType").value = "all"; $("genreLogic").value = "or"; $("genreSort").value = "popularity.desc"; $("genreYear").value = ""; $("genreMinVotes").value = "0";
-      await loadDiscover(false);
-      renderGenres();
-    };
-
-    ["wlTypeFilter", "wlTagFilter", "wlSort"].forEach(id => { $(id).onchange = renderWatchlist; });
-    ["wdTypeFilter", "wdFlagFilter", "wdSort"].forEach(id => { $(id).onchange = renderWatched; });
-
-    $("pickRewatchChk").checked = Boolean(window.CCWIStorage.getV2Prefs().allowRewatchPick);
-    $("pickRewatchChk").onchange = (e) => window.CCWIStorage.setV2Prefs({ allowRewatchPick: e.target.checked });
-
-    $("pickForUsBtn").onclick = () => {
-      const typeF = $("wlTypeFilter").value;
-      const allowRewatch = Boolean($("pickRewatchChk").checked);
-      const wl = window.CCWIStorage.getWatchlist();
-      const wd = window.CCWIStorage.getWatched();
-      const seen = new Set();
-      const pool = [...state.today, ...state.recent, ...state.upcoming, ...state.discover].filter(i => {
-        const k = i.key || `${i.media_type}:${i.id}`;
-        if (seen.has(k)) return false;
-        seen.add(k);
-        if (typeF !== "all" && i.media_type !== typeF) return false;
-        if (wl[k]) return false;
-        if (!allowRewatch && wd[k]) return false;
-        if (allowRewatch && wd[k]?.flag === "dropped") return false;
-        return true;
+    if (mediaType === 'tv') {
+      $$('[data-ep]').forEach(cb => cb.addEventListener('change', () => {
+        const list = new Set(st.prefs.episodeChecks[key] || []);
+        if (cb.checked) list.add(cb.dataset.ep);
+        else list.delete(cb.dataset.ep);
+        st.prefs.episodeChecks[key] = [...list];
+        S.touch(); updateChrome();
+        if (cb.checked) {
+          const [s, e] = cb.dataset.ep.split(':').map(Number);
+          if (e < 12 && confirm(`Up Next: Jump to S${s}E${e + 1}?`)) {
+            st.resume[key] = { ...resume, season: s, episode: e + 1 };
+            S.touch(); renderDetail(mediaType, id);
+          }
+        }
+      }));
+      $('#btnNextEp').addEventListener('click', () => {
+        for (let ep = 1; ep <= 12; ep++) {
+          if (!checkedEps.has(`${resume.season}:${ep}`)) {
+            st.resume[key] = { ...resume, episode: ep };
+            S.touch(); renderDetail(mediaType, id); return;
+          }
+        }
+        toast('All listed episodes checked!');
       });
+      $('#btnRandEp').addEventListener('click', () => {
+        const ep = 1 + Math.floor(Math.random() * 12);
+        st.resume[key] = { ...resume, episode: ep };
+        S.touch(); renderDetail(mediaType, id);
+      });
+    }
 
-      const banner = $("pickBanner");
-      if (!pool.length) {
-        banner.hidden = false;
-        banner.textContent = "No outside-watchlist picks match your current filters.";
-        return;
-      }
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      banner.hidden = false;
-      banner.innerHTML = `
-        <div><strong>Pick For Us (Outside Watchlist):</strong> <a href="#/${pick.media_type}/${pick.id}">${esc(pick.title)}</a> <span class="muted">(${esc(pick.media_type.toUpperCase())})</span></div>
-        <div class="pills">
-          <button type="button" class="btn-main" id="pickAddBtn">+ Watchlist</button>
-          <a class="btn-soft" href="#/${pick.media_type}/${pick.id}">Open Page</a>
-          <button type="button" class="btn-soft" id="rerollBtn">Spin Again</button>
-        </div>
-      `;
-      $("pickAddBtn").onclick = () => {
-        window.CCWIStorage.moveToWatchlist(pick);
-        refreshAll();
-        toast(`Added ${pick.title} to Watchlist`);
-        $("pickForUsBtn").click();
+    $('#btnSaveRatings').addEventListener('click', () => {
+      st.prefs.ratings[key] = {
+        chelsea: $('#rateChelsea').value,
+        partner: $('#ratePartner').value,
+        rewatch: $('#rateRewatch').checked
       };
-      $("rerollBtn").onclick = () => $("pickForUsBtn").click();
-    };
-
-    $("exportJsonBtn").onclick = () => {
-      const blob = new Blob([window.CCWIStorage.exportBackup()], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "can-chelsea-watch-it-backup.json";
-      a.click();
-    };
-
-    $("importJsonInput").onchange = async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        window.CCWIStorage.importBackup(await file.text());
-        refreshAll();
-        toast("Backup imported");
-      } catch (err) { toast(`Import failed: ${err.message}`); }
-    };
-
-    $("searchForm").onsubmit = async (e) => {
-      e.preventDefault();
-      const q = $("searchInput").value.trim();
-      if (!q) return;
-      showView("view-search");
-      $("searchTitle").textContent = `Search: "${q}"`;
-      const data = await api("/search", { q });
-      $("searchPeople").innerHTML = (data.people || []).map(p => `
-        <a class="person-card" href="#/person/${p.id}">
-          <img src="${p.profile_path ? PROFILE_IMG + p.profile_path : ""}" alt="${esc(p.name)}">
-          <div class="card-title">${esc(p.name)}</div>
-          <div class="card-meta">${esc(p.known_for_department)}</div>
-        </a>
-      `).join("");
-      renderGrid("searchTitles", data.titles || [], { showCrossCheck: true, empty: "No matching titles." });
-    };
+      S.touch(); updateChrome(); toast('Ratings saved to draft');
+    });
+    $('#btnToggleNote').addEventListener('click', () => $('#noteWrap').classList.toggle('hidden'));
+    $('#btnSaveNote').addEventListener('click', () => {
+      st.prefs.notes[key] = { text: $('#noteText').value, updatedAt: new Date().toISOString() };
+      S.touch(); updateChrome(); toast('Note saved to draft');
+    });
   }
 
-  async function init() {
-    bindEvents();
-    syncCounts();
-    await route();
+  function renderSettings() {
+    const st = S.getState();
+    const snaps = S.getSnapshots();
+    $('#appMain').innerHTML = `
+      <section class="panel">
+        <h2>Per-Species Animal Safety Toggles</h2>
+        <p class="muted">Changing these immediately recalculates cached animal-harm verdicts.</p>
+        <div style="display:flex;flex-wrap:wrap;gap:14px">
+          ${Object.keys(st.prefs.species).map(sp => `
+            <label style="display:flex;align-items:center;gap:6px;text-transform:capitalize">
+              <input type="checkbox" data-species="${sp}" ${st.prefs.species[sp] ? 'checked' : ''} /> ${sp}
+            </label>`).join('')}
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Backup, Import &amp; Rolling Snapshots</h2>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+          <button id="btnExport" class="btn btn-primary">Export JSON Backup</button>
+          <select id="importMode"><option value="merge">Import Mode: Merge</option><option value="replace">Import Mode: Replace</option></select>
+          <input id="importFile" type="file" accept="application/json" />
+        </div>
+        <h3>Rolling Local Snapshots (Last 5)</h3>
+        ${snaps.length ? `<ul>${snaps.map(s => `<li style="margin-bottom:6px">${esc(s.label)} <span class="muted">(${esc(s.ts.slice(0, 19).replace('T', ' '))})</span> <button class="btn btn-sm" data-rollback="${s.id}">Rollback to Draft</button></li>`).join('')}</ul>` : '<p class="muted">Snapshots are created automatically every time you click Save Changes.</p>'}
+      </section>`;
+
+    $$('[data-species]').forEach(cb => cb.addEventListener('change', () => {
+      st.prefs.species[cb.dataset.species] = cb.checked;
+      S.touch(); updateChrome();
+      Object.keys(S.getDtddCache()).forEach(updateDtddBadgesInDom);
+    }));
+
+    $('#btnExport').addEventListener('click', () => {
+      const blob = new Blob([S.exportJSON()], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `ccwi-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      updateChrome();
+    });
+
+    $('#importFile').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = S.importJSON(String(reader.result), $('#importMode').value);
+        if (!res.ok) toast(`Import failed: ${res.error}`);
+        else { updateChrome(); toast(`Imported into draft (+${res.diff.added} / −${res.diff.removed} / ~${res.diff.edited})`); renderSettings(); }
+      };
+      reader.readAsText(file);
+    });
+
+    $$('[data-rollback]').forEach(btn => btn.addEventListener('click', () => {
+      if (S.rollbackSnapshot(btn.dataset.rollback)) { updateChrome(); toast('Snapshot loaded into draft buffer'); }
+    }));
+  }
+
+  function openDiffModal() {
+    const diff = S.getDiff();
+    $('#modalTitle').textContent = 'Draft Diff Preview';
+    $('#modalBody').innerHTML = diff.lines.length
+      ? `<ul>${diff.lines.map(l => `<li><code>${esc(l)}</code></li>`).join('')}</ul>`
+      : '<p class="muted">No unsaved changes.</p>';
+    $('#modalFooter').innerHTML = `<button class="btn btn-sm" id="mClose">Close</button>`;
+    $('#modalBackdrop').classList.remove('hidden');
+    $('#mClose').addEventListener('click', () => $('#modalBackdrop').classList.add('hidden'));
+  }
+
+  function renderRoute() {
+    updateChrome();
+    const h = location.hash || '#/';
+    const m = h.match(/^#\/(movie|tv)\/(\d+)/);
+    if (m) return renderDetail(m[1], m[2]);
+    if (h === '#/watchlist') return renderListPage('Watchlist', S.getState().watchlist, 'Your Watchlist is empty.');
+    if (h === '#/watched') return renderListPage('Watched', S.getState().watched, 'Nothing marked watched yet.');
+    if (h === '#/shortlist') return renderListPage("Tonight's Shortlist", S.getState().prefs.shortlist, 'Add contenders with + SL for quick narrowing tonight.');
+    if (h === '#/pick') return renderPickPage();
+    if (h === '#/compare') return renderComparePage();
+    if (h === '#/settings') return renderSettings();
+    return renderHome();
+  }
+
+  // Search + history
+  const searchInput = $('#searchInput');
+  const histMenu = $('#searchHistoryMenu');
+  function showHistory() {
+    const hist = S.getState().prefs.searchHistory || [];
+    if (!hist.length) { histMenu.classList.add('hidden'); return; }
+    histMenu.innerHTML = hist.slice(0, 6).map(q => `<div class="dropdown-item" data-q="${esc(q)}">${esc(q)}</div>`).join('');
+    histMenu.classList.remove('hidden');
+    $$('[data-q]', histMenu).forEach(el => el.addEventListener('mousedown', () => {
+      searchInput.value = el.dataset.q;
+      runSearch(el.dataset.q);
+    }));
+  }
+  async function runSearch(q) {
+    q = q.trim();
+    if (!q) return;
+    const hist = S.getState().prefs.searchHistory;
+    const idx = hist.indexOf(q);
+    if (idx >= 0) hist.splice(idx, 1);
+    hist.unshift(q);
+    if (hist.length > 10) hist.pop();
+    S.touch(); updateChrome();
+    histMenu.classList.add('hidden');
+
     try {
-      const [g, t, r, u] = await Promise.all([api("/genres"), api("/trending", { window: "day" }), api("/recent"), api("/upcoming")]);
-      state.genres = g.merged || [];
-      state.genreMap = Object.fromEntries(state.genres.map(x => [x.id, x.name]));
-      state.today = t.results || [];
-      state.recent = r.results || [];
-      state.upcoming = u.results || [];
-      await loadDiscover(false);
-      refreshAll();
-    } catch (_) {
-      refreshAll();
-      toast("Offline — showing saved Watchlist & Watched");
+      const data = await tmdbFetch(`/search?q=${encodeURIComponent(q)}`);
+      const results = Array.isArray(data) ? data : (data.results || []);
+      session.catalog = [...results, ...session.catalog.filter(c => !results.some(r => r.id === c.id && getMediaType(r) === getMediaType(c)))];
+      renderListPage(`Search: "${q}"`, results, 'No matches found.');
+    } catch {
+      const local = session.catalog.filter(i => `${getTitle(i)} ${i.original_title || ''} ${i.original_name || ''}`.toLowerCase().includes(q.toLowerCase()));
+      renderListPage(`Local Search: "${q}"`, local, 'Offline or proxy unreachable.');
     }
   }
+  searchInput.addEventListener('focus', showHistory);
+  searchInput.addEventListener('blur', () => setTimeout(() => histMenu.classList.add('hidden'), 150));
+  searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') runSearch(searchInput.value); });
 
-  init();
+  // Nav & save bar
+  $$('[data-nav]').forEach(btn => btn.addEventListener('click', () => {
+    const n = btn.dataset.nav;
+    location.hash = n === 'home' ? '#/' : `#/${n}`;
+  }));
+  $('#btnDiffPreview').addEventListener('click', openDiffModal);
+  $('#btnSaveDraft').addEventListener('click', () => { S.save('Manual save'); updateChrome(); toast('Changes saved to localStorage'); });
+  $('#btnDiscardDraft').addEventListener('click', () => { S.discard(); updateChrome(); renderRoute(); toast('Draft changes discarded'); });
+  $('#modalClose').addEventListener('click', () => $('#modalBackdrop').classList.add('hidden'));
+
+  // Command bar & keyboard shortcuts
+  const commands = [
+    { label: 'Go: Discover', run: () => { location.hash = '#/'; } },
+    { label: 'Go: Watchlist', run: () => { location.hash = '#/watchlist'; } },
+    { label: 'Go: Watched', run: () => { location.hash = '#/watched'; } },
+    { label: 'Go: Tonight's Shortlist', run: () => { location.hash = '#/shortlist'; } },
+    { label: 'Go: Pick For Us', run: () => { location.hash = '#/pick'; } },
+    { label: 'Go: Compare', run: () => { location.hash = '#/compare'; } },
+    { label: 'Go: Safety & Backup', run: () => { location.hash = '#/settings'; } },
+    { label: 'Action: Save Draft Changes', run: () => { S.save('Command bar save'); updateChrome(); toast('Saved'); } }
+  ];
+  function renderCmds(filter = '') {
+    const hits = commands.filter(c => c.label.toLowerCase().includes(filter.toLowerCase()));
+    $('#cmdResults').innerHTML = hits.map((c, i) => `<div class="dropdown-item" data-cmd="${i}">${esc(c.label)}</div>`).join('');
+    $$('[data-cmd]').forEach((el, i) => el.addEventListener('click', () => {
+      $('#cmdBarBackdrop').classList.add('hidden');
+      hits[i].run();
+    }));
+  }
+  $('#cmdInput').addEventListener('input', (e) => renderCmds(e.target.value));
+
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target.tagName || '').toLowerCase();
+    const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      $('#cmdBarBackdrop').classList.remove('hidden');
+      $('#cmdInput').value = '';
+      renderCmds('');
+      $('#cmdInput').focus();
+      return;
+    }
+    if (e.key === 'Escape') {
+      $('#modalBackdrop').classList.add('hidden');
+      $('#cmdBarBackdrop').classList.add('hidden');
+      histMenu.classList.add('hidden');
+      return;
+    }
+    if (typing) return;
+    if (e.key === '/') { e.preventDefault(); searchInput.focus(); }
+    if (e.key.toLowerCase() === 's' && $('#btnSkipServer')) { $('#btnSkipServer').click(); }
+  });
+
+  window.addEventListener('hashchange', renderRoute);
+  renderRoute();
 })();

@@ -1,181 +1,82 @@
-<!DOCTYPE html>
-<html lang="en" data-theme="mymelody">
+<!doctype html>
+<html lang="en">
 <head>
-  <meta charset="utf-8">
-  <title>Can Chelsea Watch It?</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Can Chelsea Watch It</title>
+  <meta name="description" content="Movie and TV discovery, watchlist, animal-harm safety checks, and streaming tracker for Chelsea." />
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <header class="nav">
-    <div class="nav-in">
-      <a class="brand" href="#home"><span class="mark" aria-hidden="true">🎀</span><span>Can Chelsea Watch It?</span></a>
-      <nav class="tabs" aria-label="Main navigation">
-        <a class="tab" data-route="home" href="#home">Home</a>
-        <a class="tab" data-route="today" href="#today">Popular Today</a>
-        <a class="tab" data-route="recent" href="#recent">Recent</a>
-        <a class="tab" data-route="upcoming" href="#upcoming">Coming Soon</a>
-        <a class="tab" data-route="genres" href="#genres">Genres</a>
-        <a class="tab" data-route="watchlist" href="#watchlist">Watchlist (<span id="wlCount">0</span>)</a>
-        <a class="tab" data-route="watched" href="#watched">Watched (<span id="wdCount">0</span>)</a>
-      </nav>
-      <form class="search-box" id="searchForm">
-        <input type="search" id="searchInput" placeholder="Search (/)..." aria-label="Search">
-        <button type="submit" class="btn-soft">Search</button>
-      </form>
+  <header class="topbar">
+    <div class="brand-wrap">
+      <a href="#/" class="brand" id="brandHome">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>Can Chelsea Watch It</span>
+      </a>
+      <span id="draftBadge" class="badge badge-warn hidden" title="Unsaved changes in draft buffer">Unsaved</span>
     </div>
+
+    <div class="search-wrap">
+      <input id="searchInput" type="search" placeholder="Search movies, shows, people, or original titles (/)" autocomplete="off" aria-label="Search catalog" />
+      <div id="searchHistoryMenu" class="dropdown hidden" role="listbox" aria-label="Recent searches"></div>
+    </div>
+
+    <nav class="nav-links" aria-label="Main navigation">
+      <button class="btn btn-ghost" data-nav="home">Discover</button>
+      <button class="btn btn-ghost" data-nav="watchlist">Watchlist <span id="watchlistCount" class="pill">0</span></button>
+      <button class="btn btn-ghost" data-nav="watched">Watched <span id="watchedCount" class="pill">0</span></button>
+      <button class="btn btn-ghost" data-nav="shortlist">Shortlist <span id="shortlistCount" class="pill">0</span></button>
+      <button class="btn btn-ghost" data-nav="pick">Pick For Us</button>
+      <button class="btn btn-ghost" data-nav="compare">Compare <span id="compareCount" class="pill">0</span></button>
+      <button class="btn btn-ghost" data-nav="settings">Safety &amp; Backup</button>
+    </nav>
   </header>
 
-  <main class="wrap">
-    <section id="view-home" class="view" hidden>
-      <div class="sec-hd">
-        <h2>Continue Watching</h2>
+  <section id="saveBar" class="save-bar hidden" aria-live="polite">
+    <div class="save-bar-info">
+      <strong id="saveBarTitle">Unsaved draft changes</strong>
+      <span id="saveBarSummary" class="muted"></span>
+    </div>
+    <div class="save-bar-actions">
+      <button id="btnDiffPreview" class="btn btn-sm">View Diff</button>
+      <button id="btnDiscardDraft" class="btn btn-sm btn-danger">Discard</button>
+      <button id="btnSaveDraft" class="btn btn-sm btn-primary">Save Changes</button>
+    </div>
+  </section>
+
+  <main id="appMain" class="container" tabindex="-1"></main>
+
+  <!-- Modal / Drawer for Diff Preview, Command Bar, Quick Info -->
+  <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modalTitle">Dialog</h3>
+        <button id="modalClose" class="btn btn-ghost btn-sm" aria-label="Close">✕</button>
       </div>
-      <div id="resumeGrid" class="grid"></div>
+      <div id="modalBody" class="modal-body"></div>
+      <div id="modalFooter" class="modal-footer"></div>
+    </div>
+  </div>
 
-      <div class="sec-hd">
-        <h2>Picked For Us</h2>
-        <span class="muted" id="recNote"></span>
-      </div>
-      <div class="pills" id="moodChips">
-        <button type="button" class="pill on" data-mood="all">All</button>
-        <button type="button" class="pill" data-mood="under2h">Under 2h</button>
-        <button type="button" class="pill" data-mood="series">Series</button>
-        <button type="button" class="pill" data-mood="rewatchable">Rewatchable</button>
-      </div>
-      <div id="recGrid" class="grid"></div>
+  <!-- Keyboard Command Bar -->
+  <div id="cmdBarBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command bar">
+    <div class="cmd-card">
+      <input id="cmdInput" type="text" placeholder="Type a command… (home, watchlist, watched, pick, compare, save, settings)" autocomplete="off" />
+      <div id="cmdResults" class="cmd-results"></div>
+    </div>
+  </div>
 
-      <div class="sec-hd"><h2>Popular Today</h2><a class="link-btn" href="#today">See all</a></div>
-      <div id="homeTodayGrid" class="grid"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-      <div class="sec-hd"><h2>Popular Recently</h2><a class="link-btn" href="#recent">See all</a></div>
-      <div id="homeRecentGrid" class="grid"></div>
+  <footer class="footer">
+    <span>Can Chelsea Watch It · v2 · Deterministic rules-based ranking</span>
+    <span id="backupAgeLabel" class="muted"></span>
+    <span class="muted">Keys: <code>/</code> search · <code>S</code> skip server · <code>Esc</code> close · <code>Ctrl+K</code> commands</span>
+  </footer>
 
-      <div class="sec-hd"><h2>Coming Soon</h2><a class="link-btn" href="#upcoming">See all</a></div>
-      <div id="homeUpcomingGrid" class="grid"></div>
-    </section>
-
-    <section id="view-today" class="view" hidden>
-      <div class="sec-hd">
-        <h2>Popular Today</h2>
-        <div class="pills" id="todayFilter">
-          <button type="button" class="pill on" data-f="all">All</button>
-          <button type="button" class="pill" data-f="movie">Movies</button>
-          <button type="button" class="pill" data-f="tv">TV</button>
-        </div>
-      </div>
-      <div id="todayGrid" class="grid"></div>
-    </section>
-
-    <section id="view-recent" class="view" hidden>
-      <div class="sec-hd">
-        <h2>Popular Recently</h2>
-        <div class="pills" id="recentFilter">
-          <button type="button" class="pill on" data-b="all">All</button>
-          <button type="button" class="pill" data-b="Trending This Week">Trending</button>
-          <button type="button" class="pill" data-b="In Theaters">In Theaters</button>
-          <button type="button" class="pill" data-b="On The Air">On The Air</button>
-        </div>
-      </div>
-      <div id="recentGrid" class="grid"></div>
-    </section>
-
-    <section id="view-upcoming" class="view" hidden>
-      <div class="sec-hd"><h2>Coming Soon</h2></div>
-      <div id="upcomingGrid" class="grid"></div>
-    </section>
-
-    <section id="view-genres" class="view" hidden>
-      <div class="sec-hd">
-        <h2>Browse Every Genre</h2>
-        <div class="pills">
-          <select id="genreType" class="ctrl">
-            <option value="all">All</option>
-            <option value="movie">Movies</option>
-            <option value="tv">TV</option>
-          </select>
-          <select id="genreLogic" class="ctrl">
-            <option value="or">ANY selected (OR)</option>
-            <option value="and">ALL selected (AND)</option>
-          </select>
-          <select id="genreSort" class="ctrl">
-            <option value="popularity.desc">Most Popular</option>
-            <option value="vote_count.desc">Most Voted</option>
-            <option value="vote_average.desc">Highest Rated</option>
-            <option value="primary_release_date.desc">Newest</option>
-          </select>
-          <input type="text" id="genreYear" class="ctrl" placeholder="Year / 1990s" style="width:110px">
-          <select id="genreMinVotes" class="ctrl">
-            <option value="0">Any votes</option>
-            <option value="100">100+ votes</option>
-            <option value="500">500+ votes</option>
-          </select>
-          <label class="chk"><input type="checkbox" id="hideQueuedChk"> Hide queued</label>
-          <label class="chk"><input type="checkbox" id="hideWatchedChk"> Hide watched</label>
-        </div>
-      </div>
-      <div id="genreChips" class="chip-bar"></div>
-      <div id="discoverGrid" class="grid"></div>
-      <div class="center-row" id="discoverFooter">
-        <button type="button" id="loadMoreBtn" class="btn-main" hidden>Load More</button>
-        <button type="button" id="resetFiltersBtn" class="btn-soft" hidden>End of Catalog — Reset Filters</button>
-      </div>
-    </section>
-
-    <section id="view-watchlist" class="view" hidden>
-      <div class="sec-hd">
-        <h2>Watchlist (To Watch)</h2>
-        <div class="pills">
-          <button type="button" id="pickForUsBtn" class="btn-main">Pick For Us</button>
-          <label class="chk"><input type="checkbox" id="pickRewatchChk"> Allow rewatches</label>
-          <select id="wlTypeFilter" class="ctrl"><option value="all">All Types</option><option value="movie">Movies</option><option value="tv">TV</option></select>
-          <select id="wlTagFilter" class="ctrl"><option value="all">All Tags</option><option value="Watch Together">Watch Together</option><option value="Comfort Pick">Comfort Pick</option><option value="Weekend">Weekend</option></select>
-          <select id="wlSort" class="ctrl"><option value="added">Date Added</option><option value="title">Title A–Z</option></select>
-          <button type="button" id="exportJsonBtn" class="btn-soft">Export JSON</button>
-          <label class="btn-soft file-lbl">Import JSON<input type="file" id="importJsonInput" accept="application/json" hidden></label>
-        </div>
-      </div>
-      <div id="pickBanner" class="pick-banner" hidden></div>
-      <div id="watchlistGrid" class="grid"></div>
-    </section>
-
-    <section id="view-watched" class="view" hidden>
-      <div class="sec-hd">
-        <h2>Watched History</h2>
-        <div class="pills">
-          <select id="wdTypeFilter" class="ctrl"><option value="all">All Types</option><option value="movie">Movies</option><option value="tv">TV</option></select>
-          <select id="wdFlagFilter" class="ctrl"><option value="all">All</option><option value="loved">Loved</option><option value="dropped">Dropped</option></select>
-          <select id="wdSort" class="ctrl"><option value="added">Date Watched</option><option value="title">Title A–Z</option></select>
-        </div>
-      </div>
-      <div id="watchedGrid" class="grid"></div>
-    </section>
-
-    <section id="view-search" class="view" hidden>
-      <div class="sec-hd"><h2 id="searchTitle">Search Results</h2></div>
-      <div id="searchPeople" class="cast-row"></div>
-      <div id="searchTitles" class="grid"></div>
-    </section>
-
-    <section id="view-detail" class="view" hidden>
-      <button type="button" class="btn-soft back-btn" id="backBtn">← Back (Esc)</button>
-      <div id="detailMount"></div>
-    </section>
-
-    <section id="view-person" class="view" hidden>
-      <button type="button" class="btn-soft back-btn" id="personBackBtn">← Back (Esc)</button>
-      <div id="personMount"></div>
-    </section>
-  </main>
-
-  <div id="toasts" class="toasts" aria-live="polite"></div>
-
-  <script src="./storage.js"></script>
-  <script src="./recommender.js"></script>
-  <script src="./player.js"></script>
-  <script src="./app.js"></script>
+  <script src="storage.js"></script>
+  <script src="recommender.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>
