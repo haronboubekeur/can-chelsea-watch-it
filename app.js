@@ -6,12 +6,6 @@
   const PROFILE_IMG = "https://image.tmdb.org/t/p/w185";
   const TAGS = ["Watch Together", "Comfort Pick", "Weekend"];
 
-  // Configurable multi-source templates (kept separate from Nightreel)
-  const PLAYER_SOURCES = [
-    { id: "src_a", label: "Source A", movie: (id) => `https://example-player-a.invalid/movie/${id}`, tv: (id, s, e) => `https://example-player-a.invalid/tv/${id}/${s}/${e}` },
-    { id: "src_b", label: "Source B", movie: (id) => `https://example-player-b.invalid/embed/movie/${id}`, tv: (id, s, e) => `https://example-player-b.invalid/embed/tv/${id}/${s}/${e}` }
-  ];
-
   const state = {
     genres: [],
     genreMap: {},
@@ -28,7 +22,7 @@
     todayFilter: "all",
     recentBadge: "all",
     lastListRoute: "#home",
-    activeSourceId: PLAYER_SOURCES[0].id
+    cleanupPlayer: null
   };
 
   const $ = (id) => document.getElementById(id);
@@ -172,6 +166,7 @@
   }
 
   async function fetchDtdd(type, title) {
+    if (!title) return null;
     try {
       const u = new URL(DTDD_URL);
       u.searchParams.set("title", title);
@@ -192,7 +187,7 @@
     const no = Number(animalTopic?.noVotes ?? animalTopic?.no ?? 0);
     const total = yes + no;
     const notes = Array.isArray(animalTopic?.comments) ? animalTopic.comments : (animalTopic?.notes || []);
-    const allText = notes.map(n => n.text || n || "").join(" ");
+    const allText = notes.map(n => (typeof n === "string" ? n : (n?.text || ""))).join(" ");
 
     let verdict = "nodata";
     let label = "NO DATA";
@@ -204,16 +199,11 @@
       const severe = /die|died|death|killed|abuse|torture|shot|poisons?/i.test(allText);
       const offScreen = /off.?screen|cgi|animated|survives/i.test(allText);
       if (yes === 0) {
-        verdict = "safe";
-        label = "SAFE";
-        summary = "No confirmed animal harm votes.";
+        verdict = "safe"; label = "SAFE"; summary = "No confirmed animal harm votes.";
       } else if (severe && !offScreen && pctYes >= 0.5) {
-        verdict = "unsafe";
-        label = "UNSAFE";
-        summary = "Confirmed animal harm/death reported.";
+        verdict = "unsafe"; label = "UNSAFE"; summary = "Confirmed animal harm/death reported.";
       } else {
-        verdict = "warn";
-        label = "HEADS UP";
+        verdict = "warn"; label = "HEADS UP";
         summary = offScreen ? "Possible off-screen, CGI, or survival context." : "Minor/divided animal-harm reports.";
       }
       if (total >= 25 && (pctYes >= 0.8 || yes === 0)) confidence = "High Confidence";
@@ -223,7 +213,7 @@
     }
 
     const yesPct = total ? Math.round((yes / total) * 100) : 0;
-    const notesHtml = notes.slice(0, 6).map(n => `<li>${highlightTimestamps(typeof n === "string" ? n : (n.text || ""))}</li>`).join("");
+    const notesHtml = notes.slice(0, 6).map(n => `<li>${highlightTimestamps(typeof n === "string" ? n : (n?.text || ""))}</li>`).join("");
 
     return `
       <div class="verdict ${verdict}">
@@ -242,17 +232,143 @@
     `;
   }
 
+  function mountMediaPlayer(detail, mediaType) {
+    if (typeof state.cleanupPlayer === "function") state.cleanupPlayer();
+
+    const {
+      SERVERS,
+      buildEmbedUrl,
+      getWatchSiteOverride,
+      setWatchSiteOverride,
+      getFlaggedServers,
+      flagServer,
+      clearFlaggedServers
+    } = window.CCWIPlayer;
+
+    const serverSelect = $("serverSelect");
+    const testSkipBtn = $("testSkipBtn");
+    const resetFlagsBtn = $("resetFlagsBtn");
+    const statusEl = $("activeServerStatus");
+    const flaggedBar = $("flaggedServerBar");
+    const watchSiteInput = $("watchSiteInput");
+    const saveWatchSiteBtn = $("saveWatchSiteBtn");
+    const openTab = $("openPlayerTab");
+    const iframe = $("watchIframe");
+    const tvControls = $("tvEpisodeControls");
+    const seasonSelect = $("seasonSelect");
+    const episodeSelect = $("episodeSelect");
+
+    let serverIndex = 0;
+    let loadTimer = null;
+    watchSiteInput.value = getWatchSiteOverride();
+
+    function populateServers() {
+      const flagged = new Set(getFlaggedServers());
+      serverSelect.innerHTML = SERVERS.map((s, idx) =>
+        `<option value="${idx}">${esc(s.label)}${flagged.has(s.id) ? " [skipped]" : ""}</option>`
+      ).join("");
+      serverSelect.value = String(serverIndex);
+    }
+
+    function renderFlaggedChips() {
+      const flagged = getFlaggedServers();
+      if (!flagged.length) {
+        flaggedBar.innerHTML = `<span class="muted">No servers flagged this session.</span>`;
+        return;
+      }
+      flaggedBar.innerHTML = flagged
+        .map(id => `<span class="flag">Skipped: ${esc(SERVERS.find(s => s.id === id)?.label || id)}</span>`)
+        .join("");
+    }
+
+    function syncEpisodes() {
+      if (!seasonSelect || !episodeSelect) return;
+      const count = Number(seasonSelect.selectedOptions[0]?.dataset.ep || 12);
+      episodeSelect.innerHTML = Array.from({ length: count }, (_, i) =>
+        `<option value="${i + 1}">Episode ${i + 1}</option>`
+      ).join("");
+    }
+
+    function loadServer(idx) {
+      clearTimeout(loadTimer);
+      serverIndex = ((idx % SERVERS.length) + SERVERS.length) % SERVERS.length;
+      const server = SERVERS[serverIndex];
+      const url = buildEmbedUrl(server, {
+        mediaType,
+        tmdbId: detail.id,
+        season: Number(seasonSelect?.value || 1),
+        ep: Number(episodeSelect?.value || 1),
+        override: watchSiteInput.value.trim()
+      });
+
+      populateServers();
+      renderFlaggedChips();
+      statusEl.textContent = `Active: ${server.label} (${serverIndex + 1}/${SERVERS.length}) — testing...`;
+      openTab.href = url;
+      iframe.src = url;
+
+      loadTimer = setTimeout(() => {
+        flagServer(server.id);
+        toast(`${server.label} timed out — skipping`);
+        loadServer(serverIndex + 1);
+      }, 7000);
+    }
+
+    if (mediaType === "tv") {
+      tvControls.hidden = false;
+      const seasons = detail.seasons?.length
+        ? detail.seasons
+        : [{ season_number: 1, episode_count: 12, name: "Season 1" }];
+      seasonSelect.innerHTML = seasons
+        .map(s => `<option value="${s.season_number}" data-ep="${s.episode_count || 12}">${esc(s.name || `Season ${s.season_number}`)}</option>`)
+        .join("");
+      syncEpisodes();
+      seasonSelect.onchange = () => { syncEpisodes(); loadServer(serverIndex); };
+      episodeSelect.onchange = () => loadServer(serverIndex);
+    } else {
+      tvControls.hidden = true;
+    }
+
+    iframe.onload = () => {
+      clearTimeout(loadTimer);
+      statusEl.textContent = `Active: ${SERVERS[serverIndex].label} (${serverIndex + 1}/${SERVERS.length})`;
+    };
+    iframe.onerror = () => {
+      clearTimeout(loadTimer);
+      flagServer(SERVERS[serverIndex].id);
+      loadServer(serverIndex + 1);
+    };
+    serverSelect.onchange = () => loadServer(Number(serverSelect.value));
+    testSkipBtn.onclick = () => {
+      clearTimeout(loadTimer);
+      flagServer(SERVERS[serverIndex].id);
+      loadServer(serverIndex + 1);
+    };
+    resetFlagsBtn.onclick = () => {
+      clearFlaggedServers();
+      renderFlaggedChips();
+      loadServer(0);
+      toast("Cleared skipped server flags");
+    };
+    saveWatchSiteBtn.onclick = () => {
+      const saved = setWatchSiteOverride(watchSiteInput.value);
+      toast(saved ? `Override saved: ${saved}` : "Override cleared");
+      loadServer(serverIndex);
+    };
+
+    loadServer(0);
+    state.cleanupPlayer = () => clearTimeout(loadTimer);
+  }
+
   async function renderDetail(type, id) {
     showView("view-detail");
     $("detailMount").innerHTML = `<div class="empty">Loading details...</div>`;
-    const [d, dtdd] = await Promise.all([api("/details", { type, id }), fetchDtdd(type, "")]);
-    const dtddWithTitle = dtdd?.topics?.length ? dtdd : await fetchDtdd(type, d.title);
+    const d = await api("/details", { type, id });
+    const dtdd = await fetchDtdd(type, d.title);
 
     const k = `${type}:${id}`;
     const rec = window.CCWIStorage.getWatchlist()[k] || window.CCWIStorage.getWatched()[k] || {};
     const trailerKey = d.trailer?.key || "";
-    const seasonOpts = (d.seasons || []).map(s => `<option value="${s.season_number}" data-ep="${s.episode_count}">${esc(s.name)} (${s.episode_count} eps)</option>`).join("");
-    const sourceOpts = PLAYER_SOURCES.map(s => `<option value="${s.id}" ${s.id === state.activeSourceId ? "selected" : ""}>${esc(s.label)}</option>`).join("");
 
     const castHtml = (d.cast || []).map(c => `
       <a class="person-card" href="#/person/${c.id}">
@@ -263,7 +379,7 @@
     `).join("");
 
     $("detailMount").innerHTML = `
-      ${renderDtddBanner(dtddWithTitle)}
+      ${renderDtddBanner(dtdd)}
       <div class="detail-hero">
         ${d.backdrop_path ? `<img class="backdrop" src="${BACKDROP}${d.backdrop_path}" alt="">` : ""}
         <div class="detail-main">
@@ -294,16 +410,28 @@
           : `<div class="empty">No trailer available.</div>`}
       </div>
 
-      <h3>Watch Now</h3>
-      <div class="player-bar">
-        <select id="srcSel" class="ctrl">${sourceOpts}</select>
-        ${type === "tv" ? `
-          <select id="seasonSel" class="ctrl">${seasonOpts || '<option value="1" data-ep="12">Season 1</option>'}</select>
-          <select id="epSel" class="ctrl"></select>
-        ` : ""}
-        <a id="extPlayerLink" class="btn-soft" target="_blank" rel="noopener">Open in new tab</a>
-      </div>
-      <div class="embed-frame"><iframe id="watchFrame" allowfullscreen title="Player"></iframe></div>
+      <section class="player-panel" aria-label="Watch Now Player">
+        <div class="sec-hd">
+          <h3>Watch Now</h3>
+          <span class="muted" id="activeServerStatus">Active: —</span>
+        </div>
+        <div class="player-bar">
+          <select id="serverSelect" class="ctrl" aria-label="Embed server"></select>
+          <button type="button" class="btn-main" id="testSkipBtn">Test / Skip</button>
+          <button type="button" class="btn-soft" id="resetFlagsBtn">Reset Skipped</button>
+          <span id="tvEpisodeControls" class="tv-inline" hidden>
+            <select id="seasonSelect" class="ctrl" aria-label="Season"></select>
+            <select id="episodeSelect" class="ctrl" aria-label="Episode"></select>
+          </span>
+          <input type="text" id="watchSiteInput" class="ctrl" placeholder="Override host or {tmdbId} template">
+          <button type="button" class="btn-soft" id="saveWatchSiteBtn">Apply Override</button>
+          <a id="openPlayerTab" class="btn-soft" target="_blank" rel="noopener">Open in new tab</a>
+        </div>
+        <div id="flaggedServerBar" class="flags" aria-live="polite"></div>
+        <div class="embed-frame">
+          <iframe id="watchIframe" allowfullscreen referrerpolicy="no-referrer" title="Video Player"></iframe>
+        </div>
+      </section>
 
       <h3>Cast</h3>
       <div class="cast-row">${castHtml || '<div class="empty">No cast listed.</div>'}</div>
@@ -313,6 +441,7 @@
     `;
 
     renderGrid("detailRecs", d.recommendations || []);
+    mountMediaPlayer(d, type);
 
     const item = { id: d.id, media_type: type, title: d.title, poster_path: d.poster_path, release_date: d.release_date, vote_average: d.vote_average, genre_ids: d.genre_ids };
     $("dAddWl").onclick = () => { window.CCWIStorage.moveToWatchlist(item); refreshAll(); toast("Added to Watchlist"); };
@@ -321,32 +450,6 @@
     $("dDropped").onclick = () => { window.CCWIStorage.setWatchedFlag(item, "dropped"); refreshAll(); toast("Toggled Dropped"); };
     $("dSaveNote").onclick = () => { window.CCWIStorage.setNote(item, $("dNote").value); refreshAll(); toast("Note saved"); };
     $("dTrailerBtn").onclick = () => { $("trailerBox").hidden = !$("trailerBox").hidden; };
-
-    function rebuildEpisodes() {
-      const epSel = $("epSel");
-      const sSel = $("seasonSel");
-      if (!epSel || !sSel) return;
-      const count = Number(sSel.selectedOptions[0]?.dataset.ep || 12);
-      epSel.innerHTML = Array.from({ length: count }, (_, i) => `<option value="${i + 1}">Episode ${i + 1}</option>`).join("");
-    }
-
-    function updatePlayer() {
-      const src = PLAYER_SOURCES.find(s => s.id === $("srcSel").value) || PLAYER_SOURCES[0];
-      state.activeSourceId = src.id;
-      const sNum = Number($("seasonSel")?.value || 1);
-      const eNum = Number($("epSel")?.value || 1);
-      const embedUrl = type === "tv" ? src.tv(d.id, sNum, eNum) : src.movie(d.id);
-      $("watchFrame").src = embedUrl;
-      $("extPlayerLink").href = embedUrl;
-    }
-
-    $("srcSel").onchange = updatePlayer;
-    if (type === "tv") {
-      rebuildEpisodes();
-      $("seasonSel").onchange = () => { rebuildEpisodes(); updatePlayer(); };
-      $("epSel").onchange = updatePlayer;
-    }
-    updatePlayer();
   }
 
   async function renderPerson(id) {
@@ -374,18 +477,10 @@
       <div id="personCredits" class="grid"></div>
     `;
 
-    function drawCredits() {
-      const list = filter === "all" ? p.credits : (p.credits || []).filter(c => c.media_type === filter);
-      renderGrid("personCredits", list);
-    }
-    drawCredits();
+    const draw = () => renderGrid("personCredits", filter === "all" ? p.credits : (p.credits || []).filter(c => c.media_type === filter));
+    draw();
     $("personTabs").querySelectorAll(".pill").forEach(b => {
-      b.onclick = () => {
-        $("personTabs").querySelectorAll(".pill").forEach(x => x.classList.remove("on"));
-        b.classList.add("on");
-        filter = b.dataset.t;
-        drawCredits();
-      };
+      b.onclick = () => { $("personTabs").querySelectorAll(".pill").forEach(x => x.classList.remove("on")); b.classList.add("on"); filter = b.dataset.t; draw(); };
     });
   }
 
@@ -399,16 +494,8 @@
     renderGrid("homeUpcomingGrid", state.upcoming.slice(0, 6));
   }
 
-  function renderToday() {
-    const list = state.todayFilter === "all" ? state.today : state.today.filter(i => i.media_type === state.todayFilter);
-    renderGrid("todayGrid", list);
-  }
-
-  function renderRecent() {
-    const list = state.recentBadge === "all" ? state.recent : state.recent.filter(i => (i.badges || []).includes(state.recentBadge));
-    renderGrid("recentGrid", list);
-  }
-
+  function renderToday() { renderGrid("todayGrid", state.todayFilter === "all" ? state.today : state.today.filter(i => i.media_type === state.todayFilter)); }
+  function renderRecent() { renderGrid("recentGrid", state.recentBadge === "all" ? state.recent : state.recent.filter(i => (i.badges || []).includes(state.recentBadge))); }
   function renderUpcoming() { renderGrid("upcomingGrid", state.upcoming); }
 
   function renderGenres() {
@@ -478,6 +565,7 @@
   }
 
   function showView(id) {
+    if (id !== "view-detail" && typeof state.cleanupPlayer === "function") state.cleanupPlayer();
     document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== id; });
   }
 
@@ -485,10 +573,8 @@
     const h = location.hash || "#home";
     const mTitle = h.match(/^#\/(movie|tv)\/(\d+)$/);
     if (mTitle) return renderDetail(mTitle[1], Number(mTitle[2]));
-
     const mPerson = h.match(/^#\/person\/(\d+)$/);
     if (mPerson) return renderPerson(Number(mPerson[1]));
-
     const name = h.replace(/^#/, "") || "home";
     state.lastListRoute = `#${name}`;
     document.querySelectorAll(".tab").forEach(a => a.classList.toggle("on", a.dataset.route === name));

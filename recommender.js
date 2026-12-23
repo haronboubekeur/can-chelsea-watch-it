@@ -18,13 +18,13 @@ window.CCWIRecommender = (function () {
     }
 
     const hasHistory = watchedList.length > 0;
-    const seen = new Map();
-
+    const seen = new Set();
     const scored = [];
+
     for (const c of candidates) {
       const k = `${c.media_type}:${c.id}`;
       if (seen.has(k) || wl[k] || wd[k]) continue;
-      seen.set(k, true);
+      seen.add(k);
 
       let score = Number(c.popularity || 0) * 0.01 + Number(c.vote_average || 0) * 0.4;
       let reason = "Trending";
@@ -44,9 +44,7 @@ window.CCWIRecommender = (function () {
         if ((typeCount[c.media_type] || 0) > (typeCount[c.media_type === "movie" ? "tv" : "movie"] || 0)) {
           score += 0.8;
         }
-        if (bestGenre && genreMap[bestGenre]) {
-          reason = `Shares ${genreMap[bestGenre]}`;
-        }
+        if (bestGenre && genreMap[bestGenre]) reason = `Shares ${genreMap[bestGenre]}`;
       }
 
       scored.push({ ...c, score, reason });

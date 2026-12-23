@@ -28,11 +28,7 @@ window.CCWIStorage = (function () {
   function saveWatched(map) { write(KEYS.watched, map); }
 
   function getSensitivity() {
-    return {
-      hideUnsafeInRecs: false,
-      flagLowData: true,
-      ...read(KEYS.sensitivity, {})
-    };
+    return { hideUnsafeInRecs: false, flagLowData: true, ...read(KEYS.sensitivity, {}) };
   }
 
   function setSensitivity(patch) {
@@ -84,7 +80,7 @@ window.CCWIStorage = (function () {
       vote_average: Number(item.vote_average ?? prev.wl?.vote_average ?? existingWd?.vote_average ?? 0),
       popularity: Number(item.popularity ?? prev.wl?.popularity ?? existingWd?.popularity ?? 0),
       genre_ids: item.genre_ids?.length ? item.genre_ids : (prev.wl?.genre_ids || existingWd?.genre_ids || []),
-      flag: flag !== null ? flag : (existingWd?.flag || null), // "loved" | "dropped" | null
+      flag: flag !== null ? flag : (existingWd?.flag || null),
       note: prev.wl?.note || existingWd?.note || "",
       rewatches: existingWd ? (existingWd.rewatches || 1) + 1 : 1,
       watchedAt: Date.now()
@@ -97,11 +93,12 @@ window.CCWIStorage = (function () {
   function setWatchedFlag(item, flag) {
     const k = itemKey(item);
     const wd = getWatched();
-    if (!wd[k]) moveToWatched(item, flag);
-    else {
-      wd[k].flag = wd[k].flag === flag ? null : flag;
-      saveWatched(wd);
+    if (!wd[k]) {
+      moveToWatched(item, flag);
+      return;
     }
+    wd[k].flag = wd[k].flag === flag ? null : flag;
+    saveWatched(wd);
   }
 
   function setNote(item, note) {
@@ -122,18 +119,6 @@ window.CCWIStorage = (function () {
     else set.add(tag);
     wl[k].tags = Array.from(set);
     saveWatchlist(wl);
-  }
-
-  function removeItem(item) {
-    const k = itemKey(item);
-    const wl = getWatchlist();
-    const wd = getWatched();
-    const prev = { wl: wl[k] || null, wd: wd[k] || null };
-    delete wl[k];
-    delete wd[k];
-    saveWatchlist(wl);
-    saveWatched(wd);
-    return prev;
   }
 
   function restoreSnapshot(key, prev) {
@@ -157,10 +142,10 @@ window.CCWIStorage = (function () {
 
   function importBackup(jsonText) {
     const data = JSON.parse(jsonText);
-    if (!data || typeof data !== "object") throw new Error("Invalid backup JSON");
-    if (data.watchlist && typeof data.watchlist === "object") saveWatchlist(data.watchlist);
-    if (data.watched && typeof data.watched === "object") saveWatched(data.watched);
-    if (data.sensitivity && typeof data.sensitivity === "object") setSensitivity(data.sensitivity);
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid backup JSON");
+    if (data.watchlist && typeof data.watchlist === "object" && !Array.isArray(data.watchlist)) saveWatchlist(data.watchlist);
+    if (data.watched && typeof data.watched === "object" && !Array.isArray(data.watched)) saveWatched(data.watched);
+    if (data.sensitivity && typeof data.sensitivity === "object" && !Array.isArray(data.sensitivity)) setSensitivity(data.sensitivity);
   }
 
   return {
@@ -174,7 +159,6 @@ window.CCWIStorage = (function () {
     setWatchedFlag,
     setNote,
     toggleTag,
-    removeItem,
     restoreSnapshot,
     exportBackup,
     importBackup
