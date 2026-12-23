@@ -23,7 +23,7 @@
         <a class="tab" data-route="watched" href="#watched">Watched (<span id="wdCount">0</span>)</a>
       </nav>
       <form class="search-box" id="searchForm">
-        <input type="search" id="searchInput" placeholder="Search movies, TV, actors..." aria-label="Search">
+        <input type="search" id="searchInput" placeholder="Search (/)..." aria-label="Search">
         <button type="submit" class="btn-soft">Search</button>
       </form>
     </div>
@@ -32,8 +32,19 @@
   <main class="wrap">
     <section id="view-home" class="view" hidden>
       <div class="sec-hd">
+        <h2>Continue Watching</h2>
+      </div>
+      <div id="resumeGrid" class="grid"></div>
+
+      <div class="sec-hd">
         <h2>Picked For Us</h2>
         <span class="muted" id="recNote"></span>
+      </div>
+      <div class="pills" id="moodChips">
+        <button type="button" class="pill on" data-mood="all">All</button>
+        <button type="button" class="pill" data-mood="under2h">Under 2h</button>
+        <button type="button" class="pill" data-mood="series">Series</button>
+        <button type="button" class="pill" data-mood="rewatchable">Rewatchable</button>
       </div>
       <div id="recGrid" class="grid"></div>
 
@@ -92,14 +103,26 @@
           </select>
           <select id="genreSort" class="ctrl">
             <option value="popularity.desc">Most Popular</option>
+            <option value="vote_count.desc">Most Voted</option>
             <option value="vote_average.desc">Highest Rated</option>
             <option value="primary_release_date.desc">Newest</option>
           </select>
+          <input type="text" id="genreYear" class="ctrl" placeholder="Year / 1990s" style="width:110px">
+          <select id="genreMinVotes" class="ctrl">
+            <option value="0">Any votes</option>
+            <option value="100">100+ votes</option>
+            <option value="500">500+ votes</option>
+          </select>
+          <label class="chk"><input type="checkbox" id="hideQueuedChk"> Hide queued</label>
+          <label class="chk"><input type="checkbox" id="hideWatchedChk"> Hide watched</label>
         </div>
       </div>
       <div id="genreChips" class="chip-bar"></div>
       <div id="discoverGrid" class="grid"></div>
-      <div class="center-row"><button type="button" id="loadMoreBtn" class="btn-main" hidden>Load More</button></div>
+      <div class="center-row" id="discoverFooter">
+        <button type="button" id="loadMoreBtn" class="btn-main" hidden>Load More</button>
+        <button type="button" id="resetFiltersBtn" class="btn-soft" hidden>End of Catalog — Reset Filters</button>
+      </div>
     </section>
 
     <section id="view-watchlist" class="view" hidden>
@@ -107,6 +130,7 @@
         <h2>Watchlist (To Watch)</h2>
         <div class="pills">
           <button type="button" id="pickForUsBtn" class="btn-main">Pick For Us</button>
+          <label class="chk"><input type="checkbox" id="pickRewatchChk"> Allow rewatches</label>
           <select id="wlTypeFilter" class="ctrl"><option value="all">All Types</option><option value="movie">Movies</option><option value="tv">TV</option></select>
           <select id="wlTagFilter" class="ctrl"><option value="all">All Tags</option><option value="Watch Together">Watch Together</option><option value="Comfort Pick">Comfort Pick</option><option value="Weekend">Weekend</option></select>
           <select id="wlSort" class="ctrl"><option value="added">Date Added</option><option value="title">Title A–Z</option></select>
@@ -137,12 +161,12 @@
     </section>
 
     <section id="view-detail" class="view" hidden>
-      <button type="button" class="btn-soft back-btn" id="backBtn">← Back</button>
+      <button type="button" class="btn-soft back-btn" id="backBtn">← Back (Esc)</button>
       <div id="detailMount"></div>
     </section>
 
     <section id="view-person" class="view" hidden>
-      <button type="button" class="btn-soft back-btn" id="personBackBtn">← Back</button>
+      <button type="button" class="btn-soft back-btn" id="personBackBtn">← Back (Esc)</button>
       <div id="personMount"></div>
     </section>
   </main>

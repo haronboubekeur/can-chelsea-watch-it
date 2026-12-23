@@ -1,10 +1,16 @@
 window.CCWIPlayer = (function () {
   const OVERRIDE_KEY = "ccwi_v3_watch_site_override";
   const FLAGGED_KEY = "ccwi_v3_flagged_servers";
+  const TITLE_SERVER_KEY = "ccwi_v3_title_servers";
+
+  const PROVIDER_META = {
+    verifiedPaths: false,
+    note: "Embed domains and paths rotate frequently; use Test / Skip (S) or watchSiteInput override."
+  };
 
   const SERVERS = [
-    { id: "vidlink", label: "VidLink", tier: "primary", movie: "https://vidlink.pro/movie/{tmdbId}", tv: "https://vidlink.pro/tv/{tmdbId}/{season}/{ep}" },
     { id: "vidfast", label: "VidFast", tier: "primary", movie: "https://vidfast.pro/movie/{tmdbId}", tv: "https://vidfast.pro/tv/{tmdbId}/{season}/{ep}" },
+    { id: "vidlink", label: "VidLink", tier: "primary", movie: "https://vidlink.pro/movie/{tmdbId}", tv: "https://vidlink.pro/tv/{tmdbId}/{season}/{ep}" },
     { id: "vidsrc-cc", label: "VidSrc (cc)", tier: "primary", movie: "https://vidsrc.cc/v2/embed/movie/{tmdbId}", tv: "https://vidsrc.cc/v2/embed/tv/{tmdbId}/{season}/{ep}" },
     { id: "vidsrc-pm", label: "VidSrc (pm)", tier: "primary", movie: "https://vidsrc.pm/embed/movie/{tmdbId}", tv: "https://vidsrc.pm/embed/tv/{tmdbId}/{season}/{ep}" },
     { id: "vidsrc-to", label: "VidSrc (to)", tier: "primary", movie: "https://vidsrc.to/embed/movie/{tmdbId}", tv: "https://vidsrc.to/embed/tv/{tmdbId}/{season}/{ep}" },
@@ -50,6 +56,21 @@ window.CCWIPlayer = (function () {
     try { localStorage.removeItem(FLAGGED_KEY); } catch (_) {}
   }
 
+  function getTitleServerId(titleKey) {
+    try {
+      const map = JSON.parse(localStorage.getItem(TITLE_SERVER_KEY) || "{}");
+      return map[titleKey] || SERVERS[0].id;
+    } catch (_) { return SERVERS[0].id; }
+  }
+
+  function setTitleServerId(titleKey, serverId) {
+    try {
+      const map = JSON.parse(localStorage.getItem(TITLE_SERVER_KEY) || "{}");
+      map[titleKey] = serverId;
+      localStorage.setItem(TITLE_SERVER_KEY, JSON.stringify(map));
+    } catch (_) {}
+  }
+
   function substituteTokens(template, tokens) {
     return String(template || "")
       .replace(/\{tmdbId\}/g, encodeURIComponent(String(tokens.tmdbId)))
@@ -60,11 +81,9 @@ window.CCWIPlayer = (function () {
   function applyManualOverride(baseUrl, overrideValue, mediaType, tokens) {
     if (!overrideValue) return baseUrl;
     if (overrideValue.includes("{tmdbId}")) return substituteTokens(overrideValue, tokens);
-
     const normalized = /^https?:\/\//i.test(overrideValue)
       ? overrideValue.replace(/\/+$/, "")
       : `https://${overrideValue.replace(/^\/+|\/+$/g, "")}`;
-
     try {
       const target = new URL(baseUrl);
       const replacement = new URL(normalized);
@@ -90,12 +109,15 @@ window.CCWIPlayer = (function () {
   }
 
   return {
+    PROVIDER_META,
     SERVERS,
     buildEmbedUrl,
     getWatchSiteOverride,
     setWatchSiteOverride,
     getFlaggedServers,
     flagServer,
-    clearFlaggedServers
+    clearFlaggedServers,
+    getTitleServerId,
+    setTitleServerId
   };
 })();

@@ -13,14 +13,18 @@
     recent: [],
     upcoming: [],
     discover: [],
-    discoverPage: 1,
-    discoverTotal: 1,
+    discoverSeen: new Set(),
+    discoverBatch: 1,
+    discoverHasMore: true,
     selectedGenres: new Set(),
     genreType: "all",
     genreLogic: "or",
     genreSort: "popularity.desc",
+    genreYear: "",
+    genreMinVotes: 0,
     todayFilter: "all",
     recentBadge: "all",
+    mood: "all",
     lastListRoute: "#home",
     cleanupPlayer: null
   };
@@ -80,6 +84,11 @@
       ? `<img src="${IMG}${item.poster_path}" alt="${esc(item.title)}" loading="lazy">`
       : `<div class="poster-fb">${esc(item.title)}</div>`;
 
+    let statusBadge = "";
+    if (list === "watchlist") statusBadge = `<span class="status-chip">In Watchlist</span>`;
+    else if (list === "watched" && rec?.flag === "dropped") statusBadge = `<span class="status-chip drop">Dropped</span>`;
+    else if (list === "watched") statusBadge = `<span class="status-chip done">Watched</span>`;
+
     art.innerHTML = `
       <a class="poster-link" href="${href}">
         ${poster}
@@ -89,7 +98,9 @@
       <div class="card-body">
         <a class="card-title" href="${href}">${esc(item.title)}</a>
         <div class="card-meta">${esc(item.release_date || "TBA")}${rec?.flag ? ` • ${rec.flag.toUpperCase()}` : ""}${rec?.rewatches ? ` • ${rec.rewatches}x` : ""}</div>
+        ${opts.showCrossCheck ? statusBadge : ""}
         ${opts.reason ? `<div class="card-reason">${esc(item.reason)}</div>` : ""}
+        ${opts.resumeMeta ? `<div class="card-reason">${esc(opts.resumeMeta)}</div>` : ""}
         ${rec?.note ? `<div class="card-note">${esc(rec.note)}</div>` : ""}
         <div class="card-actions"></div>
       </div>
@@ -153,12 +164,16 @@
 
   function renderGrid(id, list, opts = {}) {
     const el = $(id);
+    if (!el) return;
     el.innerHTML = "";
     if (!list.length) {
       el.innerHTML = `<div class="empty">${esc(opts.empty || "No titles here.")}</div>`;
       return;
     }
-    for (const item of list) el.appendChild(renderCard(item, opts));
+    for (const item of list) {
+      const resumeMeta = opts.resume ? (item.media_type === "tv" ? `Resume S${item.season || 1} E${item.ep || 1}` : `Resume (${item.serverId || "vidfast"})`) : "";
+      el.appendChild(renderCard(item, { ...opts, resumeMeta }));
+    }
   }
 
   function highlightTimestamps(text) {
@@ -236,14 +251,24 @@
     if (typeof state.cleanupPlayer === "function") state.cleanupPlayer();
 
     const {
+      PROVIDER_META,
       SERVERS,
       buildEmbedUrl,
       getWatchSiteOverride,
       setWatchSiteOverride,
       getFlaggedServers,
       flagServer,
-      clearFlaggedServers
+      clearFlaggedServers,
+      getTitleServerId,
+      setTitleServerId
     } = window.CCWIPlayer;
+
+    const titleKey = `${mediaType}:${detail.id}`;
+    const savedResume = window.CCWIStorage.getResume(titleKey);
+    const savedServerId = getTitleServerId(titleKey);
+    let serverIndex = Math.max(0, SERVERS.findIndex(s => s.id === savedServerId));
+    let loadTimer = null;
+    let currentUrl = "";
 
     const serverSelect = $("serverSelect");
     const testSkipBtn = $("testSkipBtn");
@@ -252,14 +277,15 @@
     const flaggedBar = $("flaggedServerBar");
     const watchSiteInput = $("watchSiteInput");
     const saveWatchSiteBtn = $("saveWatchSiteBtn");
+    const resetOverrideBtn = $("resetOverrideBtn");
+    const copyEmbedBtn = $("copyEmbedBtn");
     const openTab = $("openPlayerTab");
     const iframe = $("watchIframe");
     const tvControls = $("tvEpisodeControls");
     const seasonSelect = $("seasonSelect");
     const episodeSelect = $("episodeSelect");
+    $("playerMetaNote").textContent = PROVIDER_META.note;
 
-    let serverIndex = 0;
-    let loadTimer = null;
     watchSiteInput.value = getWatchSiteOverride();
 
     function populateServers() {
@@ -281,31 +307,48 @@
         .join("");
     }
 
-    function syncEpisodes() {
+    function syncEpisodes(defaultEp = 1) {
       if (!seasonSelect || !episodeSelect) return;
       const count = Number(seasonSelect.selectedOptions[0]?.dataset.ep || 12);
       episodeSelect.innerHTML = Array.from({ length: count }, (_, i) =>
         `<option value="${i + 1}">Episode ${i + 1}</option>`
       ).join("");
+      episodeSelect.value = String(Math.min(count, Math.max(1, defaultEp)));
     }
 
     function loadServer(idx) {
       clearTimeout(loadTimer);
       serverIndex = ((idx % SERVERS.length) + SERVERS.length) % SERVERS.length;
       const server = SERVERS[serverIndex];
-      const url = buildEmbedUrl(server, {
+      const season = Number(seasonSelect?.value || 1);
+      const ep = Number(episodeSelect?.value || 1);
+
+      setTitleServerId(titleKey, server.id);
+      window.CCWIStorage.setResume(titleKey, {
+        id: detail.id,
+        media_type: mediaType,
+        title: detail.title,
+        poster_path: detail.poster_path,
+        release_date: detail.release_date,
+        vote_average: detail.vote_average,
+        serverId: server.id,
+        season,
+        ep
+      });
+
+      currentUrl = buildEmbedUrl(server, {
         mediaType,
         tmdbId: detail.id,
-        season: Number(seasonSelect?.value || 1),
-        ep: Number(episodeSelect?.value || 1),
+        season,
+        ep,
         override: watchSiteInput.value.trim()
       });
 
       populateServers();
       renderFlaggedChips();
       statusEl.textContent = `Active: ${server.label} (${serverIndex + 1}/${SERVERS.length}) — testing...`;
-      openTab.href = url;
-      iframe.src = url;
+      openTab.href = currentUrl;
+      iframe.src = currentUrl;
 
       loadTimer = setTimeout(() => {
         flagServer(server.id);
@@ -322,8 +365,9 @@
       seasonSelect.innerHTML = seasons
         .map(s => `<option value="${s.season_number}" data-ep="${s.episode_count || 12}">${esc(s.name || `Season ${s.season_number}`)}</option>`)
         .join("");
-      syncEpisodes();
-      seasonSelect.onchange = () => { syncEpisodes(); loadServer(serverIndex); };
+      if (savedResume?.season) seasonSelect.value = String(savedResume.season);
+      syncEpisodes(savedResume?.ep || 1);
+      seasonSelect.onchange = () => { syncEpisodes(1); loadServer(serverIndex); };
       episodeSelect.onchange = () => loadServer(serverIndex);
     } else {
       tvControls.hidden = true;
@@ -355,8 +399,22 @@
       toast(saved ? `Override saved: ${saved}` : "Override cleared");
       loadServer(serverIndex);
     };
+    resetOverrideBtn.onclick = () => {
+      watchSiteInput.value = "";
+      setWatchSiteOverride("");
+      toast("Override reset");
+      loadServer(serverIndex);
+    };
+    copyEmbedBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(currentUrl);
+        toast("Embed URL copied");
+      } catch (_) {
+        toast("Copy failed — use Open in new tab");
+      }
+    };
 
-    loadServer(0);
+    loadServer(serverIndex);
     state.cleanupPlayer = () => clearTimeout(loadTimer);
   }
 
@@ -369,6 +427,9 @@
     const k = `${type}:${id}`;
     const rec = window.CCWIStorage.getWatchlist()[k] || window.CCWIStorage.getWatched()[k] || {};
     const trailerKey = d.trailer?.key || "";
+    const collPill = d.belongs_to_collection
+      ? `<button type="button" class="pill" id="collBtn">Collection: ${esc(d.belongs_to_collection.name)}</button>`
+      : "";
 
     const castHtml = (d.cast || []).map(c => `
       <a class="person-card" href="#/person/${c.id}">
@@ -387,6 +448,7 @@
           <div>
             <h2>${esc(d.title)}</h2>
             <div class="card-meta">${esc(d.release_date || "TBA")} • ${type === "tv" ? `${d.number_of_seasons || 0} seasons` : `${d.runtime || 0} min`} • ★ ${Number(d.vote_average || 0).toFixed(1)}</div>
+            <div class="flags">${collPill}</div>
             <p>${esc(d.overview || "No synopsis available.")}</p>
             <div class="detail-actions">
               <button type="button" class="btn-main" id="dAddWl">+ Watchlist</button>
@@ -415,9 +477,10 @@
           <h3>Watch Now</h3>
           <span class="muted" id="activeServerStatus">Active: —</span>
         </div>
+        <div class="player-note" id="playerMetaNote"></div>
         <div class="player-bar">
           <select id="serverSelect" class="ctrl" aria-label="Embed server"></select>
-          <button type="button" class="btn-main" id="testSkipBtn">Test / Skip</button>
+          <button type="button" class="btn-main" id="testSkipBtn">Test / Skip (S)</button>
           <button type="button" class="btn-soft" id="resetFlagsBtn">Reset Skipped</button>
           <span id="tvEpisodeControls" class="tv-inline" hidden>
             <select id="seasonSelect" class="ctrl" aria-label="Season"></select>
@@ -425,6 +488,8 @@
           </span>
           <input type="text" id="watchSiteInput" class="ctrl" placeholder="Override host or {tmdbId} template">
           <button type="button" class="btn-soft" id="saveWatchSiteBtn">Apply Override</button>
+          <button type="button" class="btn-soft" id="resetOverrideBtn">Reset Override</button>
+          <button type="button" class="btn-soft" id="copyEmbedBtn">Copy Embed URL</button>
           <a id="openPlayerTab" class="btn-soft" target="_blank" rel="noopener">Open in new tab</a>
         </div>
         <div id="flaggedServerBar" class="flags" aria-live="polite"></div>
@@ -436,11 +501,35 @@
       <h3>Cast</h3>
       <div class="cast-row">${castHtml || '<div class="empty">No cast listed.</div>'}</div>
 
-      <h3>More Like This</h3>
+      <div class="sec-hd">
+        <h3>More Like This</h3>
+        <div class="pills" id="recFilterPills">
+          <button type="button" class="pill on" data-r="all">All</button>
+          <button type="button" class="pill" data-r="Recommended">Recommendations</button>
+          <button type="button" class="pill" data-r="Similar">Similar</button>
+        </div>
+      </div>
       <div id="detailRecs" class="grid"></div>
     `;
 
-    renderGrid("detailRecs", d.recommendations || []);
+    const allRecs = d.recommendations || [];
+    renderGrid("detailRecs", allRecs, { showCrossCheck: true });
+    $("recFilterPills").querySelectorAll(".pill").forEach(b => {
+      b.onclick = () => {
+        $("recFilterPills").querySelectorAll(".pill").forEach(x => x.classList.remove("on"));
+        b.classList.add("on");
+        const mode = b.dataset.r;
+        renderGrid("detailRecs", mode === "all" ? allRecs : allRecs.filter(x => (x.badges || []).includes(mode)), { showCrossCheck: true });
+      };
+    });
+
+    if ($("collBtn")) {
+      $("collBtn").onclick = () => {
+        $("searchInput").value = d.belongs_to_collection.name;
+        $("searchForm").dispatchEvent(new Event("submit"));
+      };
+    }
+
     mountMediaPlayer(d, type);
 
     const item = { id: d.id, media_type: type, title: d.title, poster_path: d.poster_path, release_date: d.release_date, vote_average: d.vote_average, genre_ids: d.genre_ids };
@@ -477,7 +566,7 @@
       <div id="personCredits" class="grid"></div>
     `;
 
-    const draw = () => renderGrid("personCredits", filter === "all" ? p.credits : (p.credits || []).filter(c => c.media_type === filter));
+    const draw = () => renderGrid("personCredits", filter === "all" ? p.credits : (p.credits || []).filter(c => c.media_type === filter), { showCrossCheck: true });
     draw();
     $("personTabs").querySelectorAll(".pill").forEach(b => {
       b.onclick = () => { $("personTabs").querySelectorAll(".pill").forEach(x => x.classList.remove("on")); b.classList.add("on"); filter = b.dataset.t; draw(); };
@@ -485,20 +574,29 @@
   }
 
   function renderHome() {
+    const resumeList = Object.values(window.CCWIStorage.getResumeMap())
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+      .slice(0, 6);
+    renderGrid("resumeGrid", resumeList, { resume: true, empty: "Start watching a movie or show to see Continue Watching here." });
+
     const combined = [...state.today, ...state.recent, ...state.upcoming, ...state.discover];
-    const rec = window.CCWIRecommender.recommend(combined, state.genreMap);
+    const rec = window.CCWIRecommender.recommend(combined, state.genreMap, state.mood);
     $("recNote").textContent = rec.hasHistory ? "Based on watched & loved genres" : "Trending starter picks";
-    renderGrid("recGrid", rec.items, { reason: true });
-    renderGrid("homeTodayGrid", state.today.slice(0, 6));
-    renderGrid("homeRecentGrid", state.recent.slice(0, 6));
-    renderGrid("homeUpcomingGrid", state.upcoming.slice(0, 6));
+    renderGrid("recGrid", rec.items, { reason: true, showCrossCheck: true });
+    renderGrid("homeTodayGrid", state.today.slice(0, 6), { showCrossCheck: true });
+    renderGrid("homeRecentGrid", state.recent.slice(0, 6), { showCrossCheck: true });
+    renderGrid("homeUpcomingGrid", state.upcoming.slice(0, 6), { showCrossCheck: true });
   }
 
-  function renderToday() { renderGrid("todayGrid", state.todayFilter === "all" ? state.today : state.today.filter(i => i.media_type === state.todayFilter)); }
-  function renderRecent() { renderGrid("recentGrid", state.recentBadge === "all" ? state.recent : state.recent.filter(i => (i.badges || []).includes(state.recentBadge))); }
-  function renderUpcoming() { renderGrid("upcomingGrid", state.upcoming); }
+  function renderToday() { renderGrid("todayGrid", state.todayFilter === "all" ? state.today : state.today.filter(i => i.media_type === state.todayFilter), { showCrossCheck: true }); }
+  function renderRecent() { renderGrid("recentGrid", state.recentBadge === "all" ? state.recent : state.recent.filter(i => (i.badges || []).includes(state.recentBadge)), { showCrossCheck: true }); }
+  function renderUpcoming() { renderGrid("upcomingGrid", state.upcoming, { showCrossCheck: true }); }
 
   function renderGenres() {
+    const prefs = window.CCWIStorage.getV2Prefs();
+    $("hideQueuedChk").checked = Boolean(prefs.hideQueued);
+    $("hideWatchedChk").checked = Boolean(prefs.hideWatched);
+
     const bar = $("genreChips");
     bar.innerHTML = "";
     for (const g of state.genres) {
@@ -509,14 +607,23 @@
       b.onclick = async () => {
         if (state.selectedGenres.has(g.id)) state.selectedGenres.delete(g.id);
         else state.selectedGenres.add(g.id);
-        state.discoverPage = 1;
         await loadDiscover(false);
         renderGenres();
       };
       bar.appendChild(b);
     }
-    renderGrid("discoverGrid", state.discover);
-    $("loadMoreBtn").hidden = state.discoverPage >= state.discoverTotal || !state.discover.length;
+
+    const wl = window.CCWIStorage.getWatchlist();
+    const wd = window.CCWIStorage.getWatched();
+    const visible = state.discover.filter(item => {
+      if (prefs.hideQueued && wl[item.key]) return false;
+      if (prefs.hideWatched && wd[item.key]) return false;
+      return true;
+    });
+
+    renderGrid("discoverGrid", visible, { showCrossCheck: true, empty: "No matching titles with current filters." });
+    $("loadMoreBtn").hidden = !state.discoverHasMore || !state.discover.length;
+    $("resetFiltersBtn").hidden = state.discoverHasMore || !state.discover.length;
   }
 
   function renderWatchlist() {
@@ -553,15 +660,38 @@
   }
 
   async function loadDiscover(append) {
+    if (!append) {
+      state.discoverBatch = 1;
+      state.discover = [];
+      state.discoverSeen = new Set();
+      state.discoverHasMore = true;
+    }
+
+    const rawYear = (state.genreYear || "").trim();
+    const isYear = /^\d{4}$/.test(rawYear);
+    const isDecade = /^\d{4}s$/.test(rawYear);
+
     const data = await api("/discover", {
       type: state.genreType,
       genres: Array.from(state.selectedGenres).join(","),
       logic: state.genreLogic,
       sort: state.genreSort,
-      page: state.discoverPage
+      year: isYear ? rawYear : "",
+      decade: isDecade ? rawYear : "",
+      min_votes: state.genreMinVotes || "",
+      batch: state.discoverBatch
     });
-    state.discoverTotal = data.total_pages || 1;
-    state.discover = append ? [...state.discover, ...(data.results || [])] : (data.results || []);
+
+    let added = 0;
+    for (const item of data.results || []) {
+      const k = item.key || `${item.media_type}:${item.id}`;
+      if (state.discoverSeen.has(k)) continue;
+      state.discoverSeen.add(k);
+      state.discover.push({ ...item, key: k });
+      added += 1;
+    }
+
+    state.discoverHasMore = Boolean(data.has_more) && added > 0;
   }
 
   function showView(id) {
@@ -586,6 +716,29 @@
     $("backBtn").onclick = () => { location.hash = state.lastListRoute; };
     $("personBackBtn").onclick = () => { history.length > 1 ? history.back() : (location.hash = state.lastListRoute); };
 
+    document.addEventListener("keydown", (e) => {
+      const tag = (e.target.tagName || "").toLowerCase();
+      const typing = tag === "input" || tag === "textarea" || tag === "select";
+      if (e.key === "/" && !typing) {
+        e.preventDefault();
+        $("searchInput").focus();
+      } else if (e.key === "Escape") {
+        if (!$("view-detail").hidden) $("backBtn").click();
+        else if (!$("view-person").hidden) $("personBackBtn").click();
+      } else if ((e.key === "s" || e.key === "S") && !typing && !$("view-detail").hidden && $("testSkipBtn")) {
+        $("testSkipBtn").click();
+      }
+    });
+
+    $("moodChips").querySelectorAll(".pill").forEach(b => {
+      b.onclick = () => {
+        $("moodChips").querySelectorAll(".pill").forEach(x => x.classList.remove("on"));
+        b.classList.add("on");
+        state.mood = b.dataset.mood;
+        renderHome();
+      };
+    });
+
     $("todayFilter").querySelectorAll(".pill").forEach(b => {
       b.onclick = () => { $("todayFilter").querySelectorAll(".pill").forEach(x => x.classList.remove("on")); b.classList.add("on"); state.todayFilter = b.dataset.f; renderToday(); };
     });
@@ -593,22 +746,67 @@
       b.onclick = () => { $("recentFilter").querySelectorAll(".pill").forEach(x => x.classList.remove("on")); b.classList.add("on"); state.recentBadge = b.dataset.b; renderRecent(); };
     });
 
-    $("genreType").onchange = async (e) => { state.genreType = e.target.value; state.discoverPage = 1; await loadDiscover(false); renderGenres(); };
-    $("genreLogic").onchange = async (e) => { state.genreLogic = e.target.value; state.discoverPage = 1; await loadDiscover(false); renderGenres(); };
-    $("genreSort").onchange = async (e) => { state.genreSort = e.target.value; state.discoverPage = 1; await loadDiscover(false); renderGenres(); };
-    $("loadMoreBtn").onclick = async () => { state.discoverPage += 1; await loadDiscover(true); renderGenres(); };
+    $("genreType").onchange = async (e) => { state.genreType = e.target.value; await loadDiscover(false); renderGenres(); };
+    $("genreLogic").onchange = async (e) => { state.genreLogic = e.target.value; await loadDiscover(false); renderGenres(); };
+    $("genreSort").onchange = async (e) => { state.genreSort = e.target.value; await loadDiscover(false); renderGenres(); };
+    $("genreYear").onchange = async (e) => { state.genreYear = e.target.value; await loadDiscover(false); renderGenres(); };
+    $("genreMinVotes").onchange = async (e) => { state.genreMinVotes = Number(e.target.value || 0); await loadDiscover(false); renderGenres(); };
+    $("hideQueuedChk").onchange = (e) => { window.CCWIStorage.setV2Prefs({ hideQueued: e.target.checked }); renderGenres(); };
+    $("hideWatchedChk").onchange = (e) => { window.CCWIStorage.setV2Prefs({ hideWatched: e.target.checked }); renderGenres(); };
+    $("loadMoreBtn").onclick = async () => { state.discoverBatch += 1; await loadDiscover(true); renderGenres(); };
+    $("resetFiltersBtn").onclick = async () => {
+      state.selectedGenres.clear();
+      state.genreType = "all"; state.genreLogic = "or"; state.genreSort = "popularity.desc"; state.genreYear = ""; state.genreMinVotes = 0;
+      $("genreType").value = "all"; $("genreLogic").value = "or"; $("genreSort").value = "popularity.desc"; $("genreYear").value = ""; $("genreMinVotes").value = "0";
+      await loadDiscover(false);
+      renderGenres();
+    };
 
     ["wlTypeFilter", "wlTagFilter", "wlSort"].forEach(id => { $(id).onchange = renderWatchlist; });
     ["wdTypeFilter", "wdFlagFilter", "wdSort"].forEach(id => { $(id).onchange = renderWatched; });
 
+    $("pickRewatchChk").checked = Boolean(window.CCWIStorage.getV2Prefs().allowRewatchPick);
+    $("pickRewatchChk").onchange = (e) => window.CCWIStorage.setV2Prefs({ allowRewatchPick: e.target.checked });
+
     $("pickForUsBtn").onclick = () => {
       const typeF = $("wlTypeFilter").value;
-      const pool = Object.values(window.CCWIStorage.getWatchlist()).filter(i => typeF === "all" || i.media_type === typeF);
+      const allowRewatch = Boolean($("pickRewatchChk").checked);
+      const wl = window.CCWIStorage.getWatchlist();
+      const wd = window.CCWIStorage.getWatched();
+      const seen = new Set();
+      const pool = [...state.today, ...state.recent, ...state.upcoming, ...state.discover].filter(i => {
+        const k = i.key || `${i.media_type}:${i.id}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        if (typeF !== "all" && i.media_type !== typeF) return false;
+        if (wl[k]) return false;
+        if (!allowRewatch && wd[k]) return false;
+        if (allowRewatch && wd[k]?.flag === "dropped") return false;
+        return true;
+      });
+
       const banner = $("pickBanner");
-      if (!pool.length) { banner.hidden = false; banner.textContent = "Add a title to Watchlist first."; return; }
+      if (!pool.length) {
+        banner.hidden = false;
+        banner.textContent = "No outside-watchlist picks match your current filters.";
+        return;
+      }
       const pick = pool[Math.floor(Math.random() * pool.length)];
       banner.hidden = false;
-      banner.innerHTML = `<div><strong>Tonight's Pick:</strong> <a href="#/${pick.media_type}/${pick.id}">${esc(pick.title)}</a></div><button type="button" class="btn-soft" id="rerollBtn">Reroll</button>`;
+      banner.innerHTML = `
+        <div><strong>Pick For Us (Outside Watchlist):</strong> <a href="#/${pick.media_type}/${pick.id}">${esc(pick.title)}</a> <span class="muted">(${esc(pick.media_type.toUpperCase())})</span></div>
+        <div class="pills">
+          <button type="button" class="btn-main" id="pickAddBtn">+ Watchlist</button>
+          <a class="btn-soft" href="#/${pick.media_type}/${pick.id}">Open Page</a>
+          <button type="button" class="btn-soft" id="rerollBtn">Spin Again</button>
+        </div>
+      `;
+      $("pickAddBtn").onclick = () => {
+        window.CCWIStorage.moveToWatchlist(pick);
+        refreshAll();
+        toast(`Added ${pick.title} to Watchlist`);
+        $("pickForUsBtn").click();
+      };
       $("rerollBtn").onclick = () => $("pickForUsBtn").click();
     };
 
@@ -627,7 +825,7 @@
         window.CCWIStorage.importBackup(await file.text());
         refreshAll();
         toast("Backup imported");
-      } catch (_) { toast("Invalid JSON backup"); }
+      } catch (err) { toast(`Import failed: ${err.message}`); }
     };
 
     $("searchForm").onsubmit = async (e) => {
@@ -644,7 +842,7 @@
           <div class="card-meta">${esc(p.known_for_department)}</div>
         </a>
       `).join("");
-      renderGrid("searchTitles", data.titles || [], { empty: "No matching titles." });
+      renderGrid("searchTitles", data.titles || [], { showCrossCheck: true, empty: "No matching titles." });
     };
   }
 

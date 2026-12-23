@@ -1,5 +1,5 @@
 window.CCWIRecommender = (function () {
-  function recommend(candidates, genreMap = {}) {
+  function recommend(candidates, genreMap = {}, mood = "all") {
     const wl = window.CCWIStorage.getWatchlist();
     const wd = window.CCWIStorage.getWatched();
     const watchedList = Object.values(wd);
@@ -24,10 +24,17 @@ window.CCWIRecommender = (function () {
     for (const c of candidates) {
       const k = `${c.media_type}:${c.id}`;
       if (seen.has(k) || wl[k] || wd[k]) continue;
+      if (mood === "series" && c.media_type !== "tv") continue;
+      if (mood === "under2h" && c.media_type !== "movie") continue;
       seen.add(k);
 
       let score = Number(c.popularity || 0) * 0.01 + Number(c.vote_average || 0) * 0.4;
       let reason = "Trending";
+
+      if (mood === "rewatchable") {
+        const genres = new Set(c.genre_ids || []);
+        if (genres.has(35) || genres.has(16) || genres.has(10751)) score += 2.0;
+      }
 
       if (hasHistory) {
         let bestGenre = null;

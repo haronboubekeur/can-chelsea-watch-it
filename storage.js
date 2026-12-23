@@ -2,7 +2,9 @@ window.CCWIStorage = (function () {
   const KEYS = {
     watchlist: "ccwi_v3_watchlist",
     watched: "ccwi_v3_watched",
-    sensitivity: "ccwi_v3_sensitivity"
+    sensitivity: "ccwi_v3_sensitivity",
+    resume: "ccwi_v3_resume",
+    v2Prefs: "ccwi_v3_v2_prefs"
   };
 
   function read(key, fallback) {
@@ -34,6 +36,23 @@ window.CCWIStorage = (function () {
   function setSensitivity(patch) {
     const next = { ...getSensitivity(), ...patch };
     write(KEYS.sensitivity, next);
+    return next;
+  }
+
+  function getResumeMap() { return read(KEYS.resume, {}); }
+  function getResume(key) { return getResumeMap()[key] || null; }
+  function setResume(key, data) {
+    const map = getResumeMap();
+    map[key] = { ...(map[key] || {}), ...data, key, updatedAt: Date.now() };
+    write(KEYS.resume, map);
+  }
+
+  function getV2Prefs() {
+    return { hideQueued: false, hideWatched: false, allowRewatchPick: false, ...read(KEYS.v2Prefs, {}) };
+  }
+  function setV2Prefs(patch) {
+    const next = { ...getV2Prefs(), ...patch };
+    write(KEYS.v2Prefs, next);
     return next;
   }
 
@@ -136,16 +155,28 @@ window.CCWIStorage = (function () {
       exportedAt: new Date().toISOString(),
       watchlist: getWatchlist(),
       watched: getWatched(),
-      sensitivity: getSensitivity()
+      sensitivity: getSensitivity(),
+      resume: getResumeMap()
     }, null, 2);
   }
 
   function importBackup(jsonText) {
     const data = JSON.parse(jsonText);
-    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid backup JSON");
-    if (data.watchlist && typeof data.watchlist === "object" && !Array.isArray(data.watchlist)) saveWatchlist(data.watchlist);
-    if (data.watched && typeof data.watched === "object" && !Array.isArray(data.watched)) saveWatched(data.watched);
-    if (data.sensitivity && typeof data.sensitivity === "object" && !Array.isArray(data.sensitivity)) setSensitivity(data.sensitivity);
+    const isMap = (v) => v && typeof v === "object" && !Array.isArray(v);
+    if (!isMap(data)) throw new Error("Invalid backup root");
+    if (data.version !== undefined && data.version !== 3 && data.version !== 2) {
+      throw new Error("Unsupported backup version");
+    }
+    if (data.watchlist !== undefined) {
+      if (!isMap(data.watchlist)) throw new Error("Invalid watchlist bucket");
+      saveWatchlist(data.watchlist);
+    }
+    if (data.watched !== undefined) {
+      if (!isMap(data.watched)) throw new Error("Invalid watched bucket");
+      saveWatched(data.watched);
+    }
+    if (isMap(data.sensitivity)) setSensitivity(data.sensitivity);
+    if (isMap(data.resume)) write(KEYS.resume, data.resume);
   }
 
   return {
@@ -154,6 +185,11 @@ window.CCWIStorage = (function () {
     getWatched,
     getSensitivity,
     setSensitivity,
+    getResumeMap,
+    getResume,
+    setResume,
+    getV2Prefs,
+    setV2Prefs,
     moveToWatchlist,
     moveToWatched,
     setWatchedFlag,
