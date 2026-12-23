@@ -5,10 +5,10 @@
   const S = window.CCWIStorage;
   const R = window.CCWIRecommender;
 
-  // Replace with your deployed Cloudflare Worker URLs
+  // Deployed Cloudflare Worker URLs
   const CONFIG = {
-    TMDB_PROXY: 'https://ccwi-tmdb-proxy.YOUR-SUBDOMAIN.workers.dev',
-    DTDD_PROXY: 'https://dtdd-proxy.YOUR-SUBDOMAIN.workers.dev',
+    TMDB_PROXY: 'https://ccwi-tmdb-proxy.haronboubekeur3.workers.dev',
+    DTDD_PROXY: 'https://dtdd-proxy.haronboubekeur3.workers.dev',
     IMG_BASE: 'https://image.tmdb.org/t/p/w342'
   };
 
