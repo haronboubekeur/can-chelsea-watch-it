@@ -1,39 +1,97 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Can Chelsea Watch It v3</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Can Chelsea Watch It 🎀</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Quicksand:wght@600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span>🎀</span>
-      <span>Can Chelsea Watch It</span>
-      <span class="badge">v3</span>
-    </div>
-    <nav class="nav" id="mainNav">
-      <a href="#/watchlist">Watchlist</a>
-      <a href="#/diary">Diary</a>
-      <a href="#/lists">Lists</a>
-      <a href="#/activity">Activity</a>
-      <a href="#/stats">Stats</a>
-      <a href="#/compare">Compare</a>
-      <a href="#/pick">Pick</a>
-      <a href="#/settings">Settings</a>
-    </nav>
-    <div class="top-controls">
-      <select id="actorSelect" title="Active viewer">
-        <option value="Chelsea">Chelsea</option>
-        <option value="Haron">Haron</option>
-      </select>
-      <button id="nightPinkBtn" class="ghost">Night Pink</button>
-      <button id="saveDraftBtn" class="primary">Save</button>
-    </div>
-  </header>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="bow-badge" aria-hidden="true">🎀</span>
+        <div>
+          <h1>Can Chelsea Watch It</h1>
+          <p class="subtitle">Chelsea &amp; Haron’s Cozy Screening Room</p>
+        </div>
+      </div>
 
-  <main class="container" id="app"></main>
+      <div class="search-wrap">
+        <input id="globalSearchInput" type="search" placeholder="Search movies &amp; TV shows..." autocomplete="off" />
+        <button id="globalSearchBtn" class="btn btn-primary" type="button">Search</button>
+      </div>
+
+      <div class="header-controls">
+        <div class="actor-switch" role="group" aria-label="Active viewer">
+          <button type="button" class="actor-btn active" data-actor="Chelsea">Chelsea</button>
+          <button type="button" class="actor-btn" data-actor="Haron">Haron</button>
+        </div>
+        <button id="syncNowBtn" class="btn btn-soft" type="button" title="Sync with server">Sync</button>
+        <button id="themeToggleBtn" class="btn btn-soft" type="button" title="Toggle Night Pink mode">Night Pink</button>
+      </div>
+    </header>
+
+    <div id="syncBanner" class="sync-banner hidden">
+      <span id="syncBannerText">Unsaved local draft changes.</span>
+      <div class="banner-actions">
+        <button id="bannerDiffBtn" class="btn btn-xs btn-soft" type="button">View Diff</button>
+        <button id="bannerSaveBtn" class="btn btn-xs btn-primary" type="button">Save &amp; Sync</button>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" aria-label="Primary navigation">
+      <a href="#/watchlist" class="nav-tab" data-route="watchlist">Watchlist</a>
+      <a href="#/diary" class="nav-tab" data-route="diary">Diary</a>
+      <a href="#/lists" class="nav-tab" data-route="lists">Lists</a>
+      <a href="#/pick" class="nav-tab" data-route="pick">Pick for Us</a>
+      <a href="#/compare" class="nav-tab" data-route="compare">Compare</a>
+      <a href="#/stats" class="nav-tab" data-route="stats">Stats</a>
+      <a href="#/activity" class="nav-tab" data-route="activity">Activity</a>
+      <a href="#/settings" class="nav-tab" data-route="settings">Settings</a>
+    </nav>
+
+    <main id="mainView" class="main-view" aria-live="polite"></main>
+  </div>
+
+  <!-- Search Results Modal -->
+  <div id="searchModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Search results">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h2>Find a Movie or Show</h2>
+        <button type="button" class="icon-btn" data-close="searchModal">✕</button>
+      </div>
+      <div id="searchResultsBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Title Detail / Player / Safety Modal -->
+  <div id="titleModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Title details and player">
+    <div class="modal-card modal-xl">
+      <div class="modal-header">
+        <h2 id="titleModalHeading">Screening Room</h2>
+        <button type="button" class="icon-btn" data-close="titleModal">✕</button>
+      </div>
+      <div id="titleModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Diff Preview Modal -->
+  <div id="diffModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Draft diff preview">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h2>Local Draft vs Last Synced</h2>
+        <button type="button" class="icon-btn" data-close="diffModal">✕</button>
+      </div>
+      <div id="diffModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
   <script type="module" src="./app.js"></script>
 </body>
 </html>
