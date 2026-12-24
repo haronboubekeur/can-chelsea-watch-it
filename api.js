@@ -1,4 +1,4 @@
-export const API_ORIGIN = ''; // e.g. 'https://ccwi.your-subdomain.workers.dev'
+export const API_ORIGIN = 'https://ccwi.haronboubekeur3.workers.dev';
 
 const K_PREFS = 'ccwi_prefs';
 const K_DRAFT = 'ccwi_draft';
