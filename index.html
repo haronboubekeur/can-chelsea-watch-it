@@ -2,81 +2,38 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Can Chelsea Watch It</title>
-  <meta name="description" content="Movie and TV discovery, watchlist, animal-harm safety checks, and streaming tracker for Chelsea." />
-  <link rel="stylesheet" href="styles.css" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Can Chelsea Watch It v3</title>
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand-wrap">
-      <a href="#/" class="brand" id="brandHome">
-        <span class="brand-dot" aria-hidden="true"></span>
-        <span>Can Chelsea Watch It</span>
-      </a>
-      <span id="draftBadge" class="badge badge-warn hidden" title="Unsaved changes in draft buffer">Unsaved</span>
+    <div class="brand">
+      <span>🎀</span>
+      <span>Can Chelsea Watch It</span>
+      <span class="badge">v3</span>
     </div>
-
-    <div class="search-wrap">
-      <input id="searchInput" type="search" placeholder="Search movies, shows, people, or original titles (/)" autocomplete="off" aria-label="Search catalog" />
-      <div id="searchHistoryMenu" class="dropdown hidden" role="listbox" aria-label="Recent searches"></div>
-    </div>
-
-    <nav class="nav-links" aria-label="Main navigation">
-      <button class="btn btn-ghost" data-nav="home">Discover</button>
-      <button class="btn btn-ghost" data-nav="watchlist">Watchlist <span id="watchlistCount" class="pill">0</span></button>
-      <button class="btn btn-ghost" data-nav="watched">Watched <span id="watchedCount" class="pill">0</span></button>
-      <button class="btn btn-ghost" data-nav="shortlist">Shortlist <span id="shortlistCount" class="pill">0</span></button>
-      <button class="btn btn-ghost" data-nav="pick">Pick For Us</button>
-      <button class="btn btn-ghost" data-nav="compare">Compare <span id="compareCount" class="pill">0</span></button>
-      <button class="btn btn-ghost" data-nav="settings">Safety &amp; Backup</button>
+    <nav class="nav" id="mainNav">
+      <a href="#/watchlist">Watchlist</a>
+      <a href="#/diary">Diary</a>
+      <a href="#/lists">Lists</a>
+      <a href="#/activity">Activity</a>
+      <a href="#/stats">Stats</a>
+      <a href="#/compare">Compare</a>
+      <a href="#/pick">Pick</a>
+      <a href="#/settings">Settings</a>
     </nav>
+    <div class="top-controls">
+      <select id="actorSelect" title="Active viewer">
+        <option value="Chelsea">Chelsea</option>
+        <option value="Haron">Haron</option>
+      </select>
+      <button id="nightPinkBtn" class="ghost">Night Pink</button>
+      <button id="saveDraftBtn" class="primary">Save</button>
+    </div>
   </header>
 
-  <section id="saveBar" class="save-bar hidden" aria-live="polite">
-    <div class="save-bar-info">
-      <strong id="saveBarTitle">Unsaved draft changes</strong>
-      <span id="saveBarSummary" class="muted"></span>
-    </div>
-    <div class="save-bar-actions">
-      <button id="btnDiffPreview" class="btn btn-sm">View Diff</button>
-      <button id="btnDiscardDraft" class="btn btn-sm btn-danger">Discard</button>
-      <button id="btnSaveDraft" class="btn btn-sm btn-primary">Save Changes</button>
-    </div>
-  </section>
-
-  <main id="appMain" class="container" tabindex="-1"></main>
-
-  <!-- Modal / Drawer for Diff Preview, Trailers, Info -->
-  <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3 id="modalTitle">Dialog</h3>
-        <button id="modalClose" class="btn btn-ghost btn-sm" aria-label="Close">✕</button>
-      </div>
-      <div id="modalBody" class="modal-body"></div>
-      <div id="modalFooter" class="modal-footer"></div>
-    </div>
-  </div>
-
-  <!-- Keyboard Command Bar -->
-  <div id="cmdBarBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command bar">
-    <div class="cmd-card">
-      <input id="cmdInput" type="text" placeholder="Type a command… (home, watchlist, watched, shortlist, pick, compare, save, settings)" autocomplete="off" />
-      <div id="cmdResults" class="cmd-results"></div>
-    </div>
-  </div>
-
-  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-
-  <footer class="footer">
-    <span>Can Chelsea Watch It · v2 · Deterministic rules-based ranking</span>
-    <span id="backupAgeLabel" class="muted"></span>
-    <span class="muted">Keys: <code>/</code> search · <code>S</code> skip server · <code>Esc</code> close · <code>Ctrl+K</code> commands · Arrows/Enter on cards</span>
-  </footer>
-
-  <script src="storage.js"></script>
-  <script src="recommender.js"></script>
-  <script src="app.js"></script>
+  <main class="container" id="app"></main>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>
