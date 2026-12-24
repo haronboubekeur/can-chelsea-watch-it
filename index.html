@@ -1,97 +1,60 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" data-theme="day">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Can Chelsea Watch It 🎀</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Quicksand:wght@600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css" />
+  <title>ccwi</title>
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <header class="topbar">
-      <div class="brand">
-        <span class="bow-badge" aria-hidden="true">🎀</span>
-        <div>
-          <h1>Can Chelsea Watch It</h1>
-          <p class="subtitle">Chelsea &amp; Haron’s Cozy Screening Room</p>
-        </div>
+  <header class="site-header">
+    <div class="header-inner">
+      <a href="#/browse" class="brand">🎀 ccwi</a>
+      <div class="search-wrap" id="search-wrap">
+        <input id="global-search" type="search" placeholder="Search movies, TV shows, or people..." autocomplete="off" />
+        <div id="search-dropdown" class="search-dropdown hidden"></div>
       </div>
-
-      <div class="search-wrap">
-        <input id="globalSearchInput" type="search" placeholder="Search movies &amp; TV shows..." autocomplete="off" />
-        <button id="globalSearchBtn" class="btn btn-primary" type="button">Search</button>
-      </div>
-
       <div class="header-controls">
-        <div class="actor-switch" role="group" aria-label="Active viewer">
-          <button type="button" class="actor-btn active" data-actor="Chelsea">Chelsea</button>
-          <button type="button" class="actor-btn" data-actor="Haron">Haron</button>
+        <div class="actor-switcher">
+          <button data-actor="Profile A" class="actor-btn active">Profile A</button>
+          <button data-actor="Profile B" class="actor-btn">Profile B</button>
         </div>
-        <button id="syncNowBtn" class="btn btn-soft" type="button" title="Sync with server">Sync</button>
-        <button id="themeToggleBtn" class="btn btn-soft" type="button" title="Toggle Night Pink mode">Night Pink</button>
-      </div>
-    </header>
-
-    <div id="syncBanner" class="sync-banner hidden">
-      <span id="syncBannerText">Unsaved local draft changes.</span>
-      <div class="banner-actions">
-        <button id="bannerDiffBtn" class="btn btn-xs btn-soft" type="button">View Diff</button>
-        <button id="bannerSaveBtn" class="btn btn-xs btn-primary" type="button">Save &amp; Sync</button>
+        <button id="theme-toggle" class="icon-btn" title="Day/Night Pink">🌙</button>
       </div>
     </div>
-
-    <nav class="nav-tabs" aria-label="Primary navigation">
-      <a href="#/watchlist" class="nav-tab" data-route="watchlist">Watchlist</a>
-      <a href="#/diary" class="nav-tab" data-route="diary">Diary</a>
-      <a href="#/lists" class="nav-tab" data-route="lists">Lists</a>
-      <a href="#/pick" class="nav-tab" data-route="pick">Pick for Us</a>
-      <a href="#/compare" class="nav-tab" data-route="compare">Compare</a>
-      <a href="#/stats" class="nav-tab" data-route="stats">Stats</a>
-      <a href="#/activity" class="nav-tab" data-route="activity">Activity</a>
-      <a href="#/settings" class="nav-tab" data-route="settings">Settings</a>
+    <nav class="sub-nav">
+      <a href="#/browse" data-route="browse">Browse</a>
+      <a href="#/watchlist" data-route="watchlist">Watchlist</a>
+      <a href="#/diary" data-route="diary">Diary</a>
+      <a href="#/lists" data-route="lists">Lists</a>
+      <a href="#/pick" data-route="pick">Pick for Us</a>
+      <a href="#/compare" data-route="compare">Compare</a>
+      <a href="#/stats" data-route="stats">Stats</a>
+      <a href="#/activity" data-route="activity">Activity</a>
+      <a href="#/settings" data-route="settings">Settings</a>
     </nav>
+  </header>
 
-    <main id="mainView" class="main-view" aria-live="polite"></main>
-  </div>
-
-  <!-- Search Results Modal -->
-  <div id="searchModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Search results">
-    <div class="modal-card modal-wide">
-      <div class="modal-header">
-        <h2>Find a Movie or Show</h2>
-        <button type="button" class="icon-btn" data-close="searchModal">✕</button>
-      </div>
-      <div id="searchResultsBody" class="modal-body"></div>
+  <div id="unsaved-banner" class="unsaved-banner hidden">
+    <span>💾 Unsaved draft</span>
+    <div>
+      <button id="btn-diff-preview" class="btn-soft">Preview</button>
+      <button id="btn-discard-draft" class="btn-soft">Discard</button>
     </div>
   </div>
 
-  <!-- Title Detail / Player / Safety Modal -->
-  <div id="titleModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Title details and player">
-    <div class="modal-card modal-xl">
-      <div class="modal-header">
-        <h2 id="titleModalHeading">Screening Room</h2>
-        <button type="button" class="icon-btn" data-close="titleModal">✕</button>
-      </div>
-      <div id="titleModalBody" class="modal-body"></div>
+  <section id="up-next-strip" class="up-next-strip hidden"></section>
+  <main id="app" class="app-main"></main>
+
+  <div id="modal-root" class="modal-root hidden">
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <div class="modal-card" id="modal-card">
+      <button class="modal-close" id="modal-close">✕</button>
+      <div id="modal-content"></div>
     </div>
   </div>
 
-  <!-- Diff Preview Modal -->
-  <div id="diffModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Draft diff preview">
-    <div class="modal-card modal-wide">
-      <div class="modal-header">
-        <h2>Local Draft vs Last Synced</h2>
-        <button type="button" class="icon-btn" data-close="diffModal">✕</button>
-      </div>
-      <div id="diffModalBody" class="modal-body"></div>
-    </div>
-  </div>
-
-  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
-
-  <script type="module" src="./app.js"></script>
+  <div id="toast" class="toast hidden"></div>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
