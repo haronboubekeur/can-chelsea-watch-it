@@ -127,35 +127,198 @@ async function route() {
 }
 
 async function viewBrowse() {
+const IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
+
+const CATALOGS = [
+  { key: 'trending', title: '✨ Trending This Week', path: '/trending', params: { type: 'all', window: 'week' }, type: 'mixed' },
+  { key: 'now_playing', title: '🎀 Now Playing in Theaters', path: '/recent', params: { type: 'movie' }, type: 'movie' },
+  { key: 'on_air', title: '📺 On Air TV Shows', path: '/recent', params: { type: 'tv' }, type: 'tv' },
+  { key: 'top_movies', title: '🏆 Top Rated Movies', path: '/discover', params: { type: 'movie', sort_by: 'vote_average.desc', 'vote_count.gte': '400' }, type: 'movie' },
+  { key: 'anime', title: '🌸 Animation & Anime', path: '/discover', params: { type: 'tv', with_genres: '16', sort_by: 'popularity.desc' }, type: 'tv' },
+  { key: 'romance', title: '💕 Cozy Romance', path: '/discover', params: { type: 'movie', with_genres: '10749', sort_by: 'popularity.desc' }, type: 'movie' },
+  { key: 'comedy', title: '😄 Feel-Good Comedy', path: '/discover', params: { type: 'movie', with_genres: '35', sort_by: 'popularity.desc' }, type: 'movie' },
+  { key: 'mystery', title: '🕵️ Mystery & Thrillers', path: '/discover', params: { type: 'movie', with_genres: '9648', sort_by: 'popularity.desc' }, type: 'movie' },
+  { key: 'scifi', title: '🚀 Sci-Fi & Fantasy', path: '/discover', params: { type: 'movie', with_genres: '878,14', sort_by: 'popularity.desc' }, type: 'movie' },
+  { key: 'comfort', title: '🍵 Comfort & Family', path: '/discover', params: { type: 'movie', with_genres: '10751', sort_by: 'popularity.desc' }, type: 'movie' },
+];
+
+async function viewBrowse() {
   $('#app').innerHTML = `
-    <div class="chip-row" id="genre-chips"><button class="chip active" data-g="">All</button>${GENRES.map(([id, n]) => `<button class="chip" data-g="${id}">${n}</button>`).join('')}</div>
+    <div id="hero-slot"></div>
+    <div class="chip-row" id="genre-chips">
+      <button class="chip active" data-cat="">Home</button>
+      <button class="chip" data-cat="movies">Movies</button>
+      <button class="chip" data-cat="tv">TV Shows</button>
+      ${GENRES.map(([id, n]) => `<button class="chip" data-g="${id}">${n}</button>`).join('')}
+    </div>
     <div class="filter-bar panel">
       <select id="f-type"><option value="movie">Movies</option><option value="tv">TV</option></select>
-      <input id="f-y1" type="number" placeholder="From" style="width:90px" />
-      <input id="f-y2" type="number" placeholder="To" style="width:90px" />
+      <input id="f-y1" type="number" placeholder="Year from" style="width:95px" />
+      <input id="f-y2" type="number" placeholder="Year to" style="width:95px" />
       <input id="f-r" type="number" step="0.5" placeholder="Min ★" style="width:85px" />
-      <select id="f-sort"><option value="popularity.desc">Popular</option><option value="vote_average.desc">Rating</option><option value="primary_release_date.desc">Newest</option></select>
+      <select id="f-sort">
+        <option value="popularity.desc">Popular</option>
+        <option value="vote_average.desc">Top Rated</option>
+        <option value="primary_release_date.desc">Newest</option>
+      </select>
       <button id="f-go" class="btn-primary">Discover</button>
     </div>
-    <div id="shelves"></div>`;
-  const shelves = $('#shelves'), map = new Map();
-  let html = '';
-  try {
-    const [tr, rc] = await Promise.all([tmdbRequest('/trending', { type: 'all', window: 'week' }), tmdbRequest('/recent', { type: 'movie' })]);
-    const tList = (tr.results || []).slice(0, 14), rList = (rc.results || []).slice(0, 14);
-    tList.forEach((i) => map.set(`${i.media_type || 'movie'}:${i.id}`, i));
-    rList.forEach((i) => map.set(`movie:${i.id}`, { ...i, media_type: 'movie' }));
-    html += `<section class="shelf"><h2>✨ Trending This Week</h2><div class="carousel">${tList.map(cardHTML).join('')}</div></section>`;
-    html += `<section class="shelf"><h2>🎀 Now Playing</h2><div class="carousel">${rList.map((i) => cardHTML({ ...i, media_type: 'movie' })).join('')}</div></section>`;
-  } catch { html += `<div class="panel">Add <code>TMDB_API_KEY</code> to your Worker secrets to load shelves.</div>`; }
-  const shortCozy = state.watchlist.filter((w) => w.runtime && w.runtime <= 95);
-  const safePicks = state.watchlist.filter((w) => w.safety_status === 'Safe');
-  if (state.resume_state.length) { state.resume_state.forEach((i) => map.set(`${i.media_type}:${i.tmdb_id}`, i)); html += `<section class="shelf"><h2>▶ Continue Watching</h2><div class="carousel">${state.resume_state.map(cardHTML).join('')}</div></section>`; }
-  if (shortCozy.length) { shortCozy.forEach((i) => map.set(`${i.media_type}:${i.tmdb_id}`, i)); html += `<section class="shelf"><h2>🍵 Short & Cozy (≤ 95m)</h2><div class="carousel">${shortCozy.map(cardHTML).join('')}</div></section>`; }
-  if (safePicks.length) { safePicks.forEach((i) => map.set(`${i.media_type}:${i.tmdb_id}`, i)); html += `<section class="shelf"><h2>🛡 Safe Picks</h2><div class="carousel">${safePicks.map(cardHTML).join('')}</div></section>`; }
-  shelves.innerHTML = html;
-  bindCards(shelves, map);
+    <div id="shelves"><div class="panel">Loading catalogs...</div></div>`;
 
+  const shelves = $('#shelves');
+  const map = new Map();
+
+  // Helper: render a full paginated catalog grid ("See All" or Discover)
+  const openCatalogGrid = async (title, path, baseParams, forcedType) => {
+    let page = 1;
+    let items = [];
+    const drawGrid = () => {
+      const m = new Map();
+      items.forEach((i) => {
+        const t = forcedType === 'mixed' ? (i.media_type || (i.first_air_date ? 'tv' : 'movie')) : forcedType;
+        m.set(`${t}:${i.id}`, { ...i, media_type: t });
+      });
+      shelves.innerHTML = `
+        <section class="shelf">
+          <div class="shelf-head">
+            <h2>${esc(title)}</h2>
+            <button class="see-all-btn" id="cat-back">← Back to Home</button>
+          </div>
+          <div class="grid-cards">${items.map((i) => {
+            const t = forcedType === 'mixed' ? (i.media_type || (i.first_air_date ? 'tv' : 'movie')) : forcedType;
+            return cardHTML({ ...i, media_type: t });
+          }).join('')}</div>
+          <div class="load-more-wrap"><button id="cat-more" class="btn-primary">Load More</button></div>
+        </section>`;
+      bindCards(shelves, m);
+      $('#cat-back').addEventListener('click', viewBrowse);
+      $('#cat-more').addEventListener('click', async () => {
+        page += 1;
+        try {
+          const next = await tmdbRequest(path, { ...baseParams, page });
+          items = [...items, ...(next.results || [])];
+          drawGrid();
+        } catch (err) { toast(err.message); }
+      });
+    };
+    try {
+      const data = await tmdbRequest(path, { ...baseParams, page });
+      items = data.results || [];
+      drawGrid();
+    } catch (err) { toast(err.message); }
+  };
+
+  // Load all streaming catalog rows in parallel
+  try {
+    const responses = await Promise.all(
+      CATALOGS.map((c) => tmdbRequest(c.path, c.params).catch(() => ({ results: [] })))
+    );
+
+    // Build Hero Spotlight from the #1 trending item with a backdrop
+    const trendingItems = (responses[0]?.results || []).filter((i) => i.backdrop_path);
+    const hero = trendingItems[0];
+    if (hero) {
+      const hType = hero.media_type || (hero.first_air_date ? 'tv' : 'movie');
+      const hTitle = hero.title || hero.name;
+      const hYear = (hero.release_date || hero.first_air_date || '').slice(0, 4);
+      const hScore = hero.vote_average ? Number(hero.vote_average).toFixed(1) : '—';
+      const hSafety = safetyOf(hero.id, hType, 'Unvetted');
+      $('#hero-slot').innerHTML = `
+        <section class="hero-banner" style="background-image:url('${IMG_BACKDROP}${hero.backdrop_path}')">
+          <div class="hero-content">
+            <span class="hero-kicker">Featured #1 This Week</span>
+            <h1 class="hero-title">${esc(hTitle)}</h1>
+            <div class="hero-meta">${hType.toUpperCase()} • ${hYear || '—'} • ★ ${hScore} • <span class="badge badge-${hSafety}">${hSafety}</span></div>
+            <p class="hero-overview">${esc(hero.overview || '')}</p>
+            <div class="hero-actions">
+              <button class="btn-primary" id="hero-play">▶ Play Now</button>
+              <button class="btn-soft" id="hero-info">Details</button>
+              <button class="btn-soft" id="hero-wl">+ Watchlist</button>
+            </div>
+          </div>
+        </section>`;
+      $('#hero-play').addEventListener('click', () => openDetail(hType, hero.id, true));
+      $('#hero-info').addEventListener('click', () => openDetail(hType, hero.id, false));
+      $('#hero-wl').addEventListener('click', async () => {
+        try {
+          await apiRequest('/api/watchlist', { method: 'POST', body: JSON.stringify(metaOf(hero, hType, hero.id)) });
+          toast('Added to Watchlist');
+          refresh();
+        } catch (err) { toast(err.message); }
+      });
+    }
+
+    // Build personal shelves + TMDB catalog rows
+    let html = '';
+    const shortCozy = state.watchlist.filter((w) => w.runtime && w.runtime <= 95);
+    const safePicks = state.watchlist.filter((w) => w.safety_status === 'Safe');
+    if (state.resume_state.length) {
+      state.resume_state.forEach((i) => map.set(`${i.media_type}:${i.tmdb_id}`, i));
+      html += `<section class="shelf"><div class="shelf-head"><h2>▶ Continue Watching</h2></div><div class="carousel">${state.resume_state.map(cardHTML).join('')}</div></section>`;
+    }
+    if (shortCozy.length) {
+      shortCozy.forEach((i) => map.set(`${i.media_type}:${i.tmdb_id}`, i));
+      html += `<section class="shelf"><div class="shelf-head"><h2>🍵 Short & Cozy (≤ 95m)</h2></div><div class="carousel">${shortCozy.map(cardHTML).join('')}</div></section>`;
+    }
+    if (safePicks.length) {
+      safePicks.forEach((i) => map.set(`${i.media_type}:${i.tmdb_id}`, i));
+      html += `<section class="shelf"><div class="shelf-head"><h2>🛡 Safe Picks</h2></div><div class="carousel">${safePicks.map(cardHTML).join('')}</div></section>`;
+    }
+
+    CATALOGS.forEach((cat, idx) => {
+      const list = (responses[idx]?.results || []).slice(0, 16);
+      if (!list.length) return;
+      list.forEach((i) => {
+        const t = cat.type === 'mixed' ? (i.media_type || (i.first_air_date ? 'tv' : 'movie')) : cat.type;
+        map.set(`${t}:${i.id}`, { ...i, media_type: t });
+      });
+      html += `
+        <section class="shelf">
+          <div class="shelf-head">
+            <h2>${cat.title}</h2>
+            <button class="see-all-btn" data-see="${cat.key}">See All →</button>
+          </div>
+          <div class="carousel">${list.map((i) => {
+            const t = cat.type === 'mixed' ? (i.media_type || (i.first_air_date ? 'tv' : 'movie')) : cat.type;
+            return cardHTML({ ...i, media_type: t });
+          }).join('')}</div>
+        </section>`;
+    });
+
+    shelves.innerHTML = html || `<div class="panel">No catalog items loaded yet.</div>`;
+    bindCards(shelves, map);
+
+    shelves.querySelectorAll('[data-see]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cat = CATALOGS.find((c) => c.key === btn.dataset.see);
+        if (cat) openCatalogGrid(cat.title, cat.path, cat.params, cat.type);
+      });
+    });
+  } catch (err) {
+    shelves.innerHTML = `<div class="panel">Could not load catalogs: ${esc(err.message)}</div>`;
+  }
+
+  // Discover bar & chips
+  $('#f-go').addEventListener('click', () => {
+    const type = $('#f-type').value;
+    openCatalogGrid(`💖 Discover ${type === 'tv' ? 'TV Shows' : 'Movies'}`, '/discover', {
+      type,
+      sort_by: $('#f-sort').value,
+      'vote_average.gte': $('#f-r').value,
+      'primary_release_date.gte': $('#f-y1').value ? `${$('#f-y1').value}-01-01` : '',
+      'primary_release_date.lte': $('#f-y2').value ? `${$('#f-y2').value}-12-31` : '',
+    }, type);
+  });
+
+  $('#genre-chips').querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => {
+    $('#genre-chips').querySelectorAll('.chip').forEach((x) => x.classList.remove('active'));
+    c.classList.add('active');
+    if (c.dataset.cat === 'movies') return openCatalogGrid('🎬 Popular Movies', '/discover', { type: 'movie', sort_by: 'popularity.desc' }, 'movie');
+    if (c.dataset.cat === 'tv') return openCatalogGrid('📺 Popular TV Shows', '/discover', { type: 'tv', sort_by: 'popularity.desc' }, 'tv');
+    if (c.dataset.g) return openCatalogGrid(`✨ ${c.textContent}`, '/discover', { type: $('#f-type').value, with_genres: c.dataset.g, sort_by: 'popularity.desc' }, $('#f-type').value);
+    viewBrowse();
+  }));
+}
   const discover = async (gid = '') => {
     const type = $('#f-type').value;
     const data = await tmdbRequest('/discover', { type, with_genres: gid, sort_by: $('#f-sort').value, 'vote_average.gte': $('#f-r').value, 'primary_release_date.gte': $('#f-y1').value && `${$('#f-y1').value}-01-01`, 'primary_release_date.lte': $('#f-y2').value && `${$('#f-y2').value}-12-31` });
