@@ -5,7 +5,30 @@ import {
 import { pickForUs, planDoubleFeature } from './recommender.js';
 
 const IMG = 'https://image.tmdb.org/t/p/w342';
-const GENRES = [[16, 'Animation'], [10749, 'Romance'], [35, 'Comedy'], [9648, 'Mystery'], [10751, 'Comfort'], [878, 'Sci-Fi']];
+const IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
+
+const GENRES = [
+  [16, 'Animation'],
+  [10749, 'Romance'],
+  [35, 'Comedy'],
+  [9648, 'Mystery'],
+  [10751, 'Comfort'],
+  [878, 'Sci-Fi'],
+];
+
+const CATALOGS = [
+  { key: 'trending', title: '✨ Trending This Week', path: '/trending', params: { type: 'all', window: 'week' }, type: 'mixed' },
+  { key: 'now_playing', title: '🎀 Now Playing in Theaters', path: '/recent', params: { type: 'movie' }, type: 'movie' },
+  { key: 'on_air', title: '📺 On Air TV Shows', path: '/recent', params: { type: 'tv' }, type: 'tv' },
+  { key: 'top_movies', title: '🏆 Top Rated Movies', path: '/discover', params: { type: 'movie', sort_by: 'vote_average.desc', 'vote_count.gte': '400' }, type: 'movie' },
+  { key: 'anime', title: '🌸 Animation & Anime', path: '/discover', params: { type: 'tv', with_genres: '16', sort_by: 'popularity.desc' }, type: 'tv' },
+  { key: 'romance', title: '💕 Cozy Romance', path: '/discover', params: { type: 'movie', with_genres: '10749', sort_by: 'popularity.desc' }, type: 'movie' },
+  { key: 'comedy', title: '😄 Feel-Good Comedy', path: '/discover', params: { type: 'movie', with_genres: '35', sort_by: 'popularity.desc' }, type: 'movie' },
+  { key: 'mystery', title: '🕵️ Mystery & Thrillers', path: '/discover', params: { type: 'movie', with_genres: '9648', sort_by: 'popularity.desc' }, type: 'movie' },
+  { key: 'scifi', title: '🚀 Sci-Fi & Fantasy', path: '/discover', params: { type: 'movie', with_genres: '878,14', sort_by: 'popularity.desc' }, type: 'movie' },
+  { key: 'comfort', title: '🍵 Comfort & Family', path: '/discover', params: { type: 'movie', with_genres: '10751', sort_by: 'popularity.desc' }, type: 'movie' },
+];
+
 const SERVERS = [
   { name: 'VidFast', base: 'https://vidfast.pro', movie: (b, id) => `${b}/movie/${id}`, tv: (b, id, s, e) => `${b}/tv/${id}/${s}/${e}` },
   { name: 'VidSrc', base: 'https://vidsrc.to', movie: (b, id) => `${b}/embed/movie/${id}`, tv: (b, id, s, e) => `${b}/embed/tv/${id}/${s}/${e}` },
@@ -23,6 +46,7 @@ const arr = (v) => { try { const x = JSON.parse(v || '[]'); return Array.isArray
 
 function toast(msg) {
   const el = $('#toast');
+  if (!el) return;
   el.textContent = msg;
   el.classList.remove('hidden');
   clearTimeout(toast._t);
@@ -45,15 +69,15 @@ function skipsOf(id, type) {
 
 function metaOf(item, type, id) {
   return {
-    tmdb_id: Number(id || item.tmdb_id || item.id),
-    media_type: type || item.media_type || (item.first_air_date ? 'tv' : 'movie'),
-    title: item.title || item.name || 'Untitled',
-    poster_path: item.poster_path || null,
-    backdrop_path: item.backdrop_path || null,
-    year: item.year || (item.release_date || item.first_air_date || '').slice(0, 4),
-    runtime: item.runtime || null,
-    genres: item.genres || [],
-    vote_average: item.vote_average || null,
+    tmdb_id: Number(id || item?.tmdb_id || item?.id),
+    media_type: type || item?.media_type || (item?.first_air_date ? 'tv' : 'movie'),
+    title: item?.title || item?.name || 'Untitled',
+    poster_path: item?.poster_path || null,
+    backdrop_path: item?.backdrop_path || null,
+    year: item?.year || (item?.release_date || item?.first_air_date || '').slice(0, 4),
+    runtime: item?.runtime || null,
+    genres: item?.genres || [],
+    vote_average: item?.vote_average || null,
   };
 }
 
@@ -74,7 +98,10 @@ function renderUpNext() {
   if (!items.length) return strip.classList.add('hidden');
   strip.classList.remove('hidden');
   strip.innerHTML = `<div class="up-next-row">${items.map((i) => `<div class="up-next-pill" data-open="${i.media_type}:${i.tmdb_id}">${i.poster_path ? `<img src="${IMG + i.poster_path}" alt="" />` : ''}<strong>${esc(i.title)}</strong> <small>${i.tag}</small></div>`).join('')}</div>`;
-  strip.querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', () => { const [t, id] = el.dataset.open.split(':'); openDetail(t, Number(id)); }));
+  strip.querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', () => {
+    const [t, id] = el.dataset.open.split(':');
+    openDetail(t, Number(id));
+  }));
 }
 
 function cardHTML(item) {
@@ -104,7 +131,8 @@ function bindCards(root, map) {
   root.querySelectorAll('.card-actions button').forEach((btn) => btn.addEventListener('click', async (e) => {
     e.stopPropagation();
     const card = btn.closest('.media-card');
-    const type = card.dataset.type, id = Number(card.dataset.id);
+    const type = card.dataset.type;
+    const id = Number(card.dataset.id);
     const meta = metaOf(map.get(`${type}:${id}`) || { title: card.querySelector('.card-title').textContent }, type, id);
     try {
       if (btn.dataset.act === 'watch') return openDetail(type, id, true);
@@ -113,7 +141,9 @@ function bindCards(root, map) {
       if (btn.dataset.act === 'safe') {
         const next = safetyOf(id, type) === 'Safe' ? 'Caution' : safetyOf(id, type) === 'Caution' ? 'Unsafe' : 'Safe';
         await apiRequest('/api/safety-override', { method: 'POST', body: JSON.stringify({ ...meta, status: next }) });
-        toast(`Safety: ${next}`); await refresh(); route();
+        toast(`Safety: ${next}`);
+        await refresh();
+        route();
       }
     } catch (err) { toast(err.message); }
   }));
@@ -125,22 +155,6 @@ async function route() {
   const views = { browse: viewBrowse, watchlist: viewWatchlist, diary: viewDiary, lists: viewLists, pick: viewPick, compare: viewCompare, stats: viewStats, activity: viewActivity, settings: viewSettings };
   return (views[name] || viewBrowse)();
 }
-
-async function viewBrowse() {
-const IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
-
-const CATALOGS = [
-  { key: 'trending', title: '✨ Trending This Week', path: '/trending', params: { type: 'all', window: 'week' }, type: 'mixed' },
-  { key: 'now_playing', title: '🎀 Now Playing in Theaters', path: '/recent', params: { type: 'movie' }, type: 'movie' },
-  { key: 'on_air', title: '📺 On Air TV Shows', path: '/recent', params: { type: 'tv' }, type: 'tv' },
-  { key: 'top_movies', title: '🏆 Top Rated Movies', path: '/discover', params: { type: 'movie', sort_by: 'vote_average.desc', 'vote_count.gte': '400' }, type: 'movie' },
-  { key: 'anime', title: '🌸 Animation & Anime', path: '/discover', params: { type: 'tv', with_genres: '16', sort_by: 'popularity.desc' }, type: 'tv' },
-  { key: 'romance', title: '💕 Cozy Romance', path: '/discover', params: { type: 'movie', with_genres: '10749', sort_by: 'popularity.desc' }, type: 'movie' },
-  { key: 'comedy', title: '😄 Feel-Good Comedy', path: '/discover', params: { type: 'movie', with_genres: '35', sort_by: 'popularity.desc' }, type: 'movie' },
-  { key: 'mystery', title: '🕵️ Mystery & Thrillers', path: '/discover', params: { type: 'movie', with_genres: '9648', sort_by: 'popularity.desc' }, type: 'movie' },
-  { key: 'scifi', title: '🚀 Sci-Fi & Fantasy', path: '/discover', params: { type: 'movie', with_genres: '878,14', sort_by: 'popularity.desc' }, type: 'movie' },
-  { key: 'comfort', title: '🍵 Comfort & Family', path: '/discover', params: { type: 'movie', with_genres: '10751', sort_by: 'popularity.desc' }, type: 'movie' },
-];
 
 async function viewBrowse() {
   $('#app').innerHTML = `
@@ -179,10 +193,7 @@ async function viewBrowse() {
       });
       shelves.innerHTML = `
         <section class="shelf">
-          <div class="shelf-head">
-            <h2>${esc(title)}</h2>
-            <button class="see-all-btn" id="cat-back">← Back to Home</button>
-          </div>
+          <div class="shelf-head"><h2>${esc(title)}</h2><button class="see-all-btn" id="cat-back">← Back to Home</button></div>
           <div class="grid-cards">${items.map((i) => {
             const t = forcedType === 'mixed' ? (i.media_type || (i.first_air_date ? 'tv' : 'movie')) : forcedType;
             return cardHTML({ ...i, media_type: t });
@@ -208,24 +219,17 @@ async function viewBrowse() {
   };
 
   try {
-    const responses = await Promise.all(
-      CATALOGS.map((c) => tmdbRequest(c.path, c.params).catch(() => ({ results: [] })))
-    );
-
-    const trendingItems = (responses[0]?.results || []).filter((i) => i.backdrop_path);
-    const hero = trendingItems[0];
+    const responses = await Promise.all(CATALOGS.map((c) => tmdbRequest(c.path, c.params).catch(() => ({ results: [] }))));
+    const hero = (responses[0]?.results || []).find((i) => i.backdrop_path);
     if (hero) {
       const hType = hero.media_type || (hero.first_air_date ? 'tv' : 'movie');
-      const hTitle = hero.title || hero.name;
-      const hYear = (hero.release_date || hero.first_air_date || '').slice(0, 4);
-      const hScore = hero.vote_average ? Number(hero.vote_average).toFixed(1) : '—';
       const hSafety = safetyOf(hero.id, hType, 'Unvetted');
       $('#hero-slot').innerHTML = `
         <section class="hero-banner" style="background-image:url('${IMG_BACKDROP}${hero.backdrop_path}')">
           <div class="hero-content">
             <span class="hero-kicker">Featured #1 This Week</span>
-            <h1 class="hero-title">${esc(hTitle)}</h1>
-            <div class="hero-meta">${hType.toUpperCase()} • ${hYear || '—'} • ★ ${hScore} • <span class="badge badge-${hSafety}">${hSafety}</span></div>
+            <h1 class="hero-title">${esc(hero.title || hero.name)}</h1>
+            <div class="hero-meta">${hType.toUpperCase()} • ${(hero.release_date || hero.first_air_date || '').slice(0, 4) || '—'} • ★ ${hero.vote_average ? Number(hero.vote_average).toFixed(1) : '—'} • <span class="badge badge-${hSafety}">${hSafety}</span></div>
             <p class="hero-overview">${esc(hero.overview || '')}</p>
             <div class="hero-actions">
               <button class="btn-primary" id="hero-play">▶ Play Now</button>
@@ -237,29 +241,17 @@ async function viewBrowse() {
       $('#hero-play').addEventListener('click', () => openDetail(hType, hero.id, true));
       $('#hero-info').addEventListener('click', () => openDetail(hType, hero.id, false));
       $('#hero-wl').addEventListener('click', async () => {
-        try {
-          await apiRequest('/api/watchlist', { method: 'POST', body: JSON.stringify(metaOf(hero, hType, hero.id)) });
-          toast('Added to Watchlist');
-          refresh();
-        } catch (err) { toast(err.message); }
+        try { await apiRequest('/api/watchlist', { method: 'POST', body: JSON.stringify(metaOf(hero, hType, hero.id)) }); toast('Added to Watchlist'); refresh(); }
+        catch (err) { toast(err.message); }
       });
     }
 
     let html = '';
     const shortCozy = state.watchlist.filter((w) => w.runtime && w.runtime <= 95);
     const safePicks = state.watchlist.filter((w) => w.safety_status === 'Safe');
-    if (state.resume_state.length) {
-      state.resume_state.forEach((i) => map.set(`${i.media_type}:${i.tmdb_id}`, i));
-      html += `<section class="shelf"><div class="shelf-head"><h2>▶ Continue Watching</h2></div><div class="carousel">${state.resume_state.map(cardHTML).join('')}</div></section>`;
-    }
-    if (shortCozy.length) {
-      shortCozy.forEach((i) => map.set(`${i.media_type}:${i.tmdb_id}`, i));
-      html += `<section class="shelf"><div class="shelf-head"><h2>🍵 Short & Cozy (≤ 95m)</h2></div><div class="carousel">${shortCozy.map(cardHTML).join('')}</div></section>`;
-    }
-    if (safePicks.length) {
-      safePicks.forEach((i) => map.set(`${i.media_type}:${i.tmdb_id}`, i));
-      html += `<section class="shelf"><div class="shelf-head"><h2>🛡 Safe Picks</h2></div><div class="carousel">${safePicks.map(cardHTML).join('')}</div></section>`;
-    }
+    if (state.resume_state.length) { state.resume_state.forEach((i) => map.set(`${i.media_type}:${i.tmdb_id}`, i)); html += `<section class="shelf"><div class="shelf-head"><h2>▶ Continue Watching</h2></div><div class="carousel">${state.resume_state.map(cardHTML).join('')}</div></section>`; }
+    if (shortCozy.length) { shortCozy.forEach((i) => map.set(`${i.media_type}:${i.tmdb_id}`, i)); html += `<section class="shelf"><div class="shelf-head"><h2>🍵 Short & Cozy (≤ 95m)</h2></div><div class="carousel">${shortCozy.map(cardHTML).join('')}</div></section>`; }
+    if (safePicks.length) { safePicks.forEach((i) => map.set(`${i.media_type}:${i.tmdb_id}`, i)); html += `<section class="shelf"><div class="shelf-head"><h2>🛡 Safe Picks</h2></div><div class="carousel">${safePicks.map(cardHTML).join('')}</div></section>`; }
 
     CATALOGS.forEach((cat, idx) => {
       const list = (responses[idx]?.results || []).slice(0, 16);
@@ -268,28 +260,18 @@ async function viewBrowse() {
         const t = cat.type === 'mixed' ? (i.media_type || (i.first_air_date ? 'tv' : 'movie')) : cat.type;
         map.set(`${t}:${i.id}`, { ...i, media_type: t });
       });
-      html += `
-        <section class="shelf">
-          <div class="shelf-head">
-            <h2>${cat.title}</h2>
-            <button class="see-all-btn" data-see="${cat.key}">See All →</button>
-          </div>
-          <div class="carousel">${list.map((i) => {
-            const t = cat.type === 'mixed' ? (i.media_type || (i.first_air_date ? 'tv' : 'movie')) : cat.type;
-            return cardHTML({ ...i, media_type: t });
-          }).join('')}</div>
-        </section>`;
+      html += `<section class="shelf"><div class="shelf-head"><h2>${cat.title}</h2><button class="see-all-btn" data-see="${cat.key}">See All →</button></div><div class="carousel">${list.map((i) => {
+        const t = cat.type === 'mixed' ? (i.media_type || (i.first_air_date ? 'tv' : 'movie')) : cat.type;
+        return cardHTML({ ...i, media_type: t });
+      }).join('')}</div></section>`;
     });
 
-    shelves.innerHTML = html || `<div class="panel">No catalog items loaded yet.</div>`;
+    shelves.innerHTML = html || `<div class="panel">Add <code>TMDB_API_KEY</code> to your Worker secrets to load shelves.</div>`;
     bindCards(shelves, map);
-
-    shelves.querySelectorAll('[data-see]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const cat = CATALOGS.find((c) => c.key === btn.dataset.see);
-        if (cat) openCatalogGrid(cat.title, cat.path, cat.params, cat.type);
-      });
-    });
+    shelves.querySelectorAll('[data-see]').forEach((btn) => btn.addEventListener('click', () => {
+      const cat = CATALOGS.find((c) => c.key === btn.dataset.see);
+      if (cat) openCatalogGrid(cat.title, cat.path, cat.params, cat.type);
+    }));
   } catch (err) {
     shelves.innerHTML = `<div class="panel">Could not load catalogs: ${esc(err.message)}</div>`;
   }
@@ -314,7 +296,7 @@ async function viewBrowse() {
     viewBrowse();
   }));
 }
-  
+
 function viewWatchlist() {
   $('#app').innerHTML = `<div class="panel filter-bar"><strong>Watchlist (${prefs.actor})</strong><label><input type="checkbox" id="wl-s"/> Safe</label><label><input type="checkbox" id="wl-c"/> ≤ 95m</label><label><input type="checkbox" id="wl-u"/> Unvetted</label><select id="wl-sort"><option value="priority">Priority</option><option value="title">Title</option><option value="runtime">Runtime</option></select><button id="wl-shuf" class="btn-primary">🎲 Shuffle</button></div><div id="wl-g" class="grid-cards"></div>`;
   const draw = () => {
@@ -436,57 +418,61 @@ function closeModal() { $('#modal-root').classList.add('hidden'); $('#modal-card
 
 async function openDetail(type, id, auto = false) {
   openModal('<p>Loading...</p>');
-  const d = await tmdbRequest('/details', { type, id });
-  const title = d.title || d.name, year = (d.release_date || d.first_air_date || '').slice(0, 4);
-  const dtdd = await dtddCheck(title);
-  const safety = safetyOf(id, type, dtdd.status || 'Unvetted');
-  const skips = skipsOf(id, type);
-  const res = state.resume_state.find((r) => Number(r.tmdb_id) === id && r.media_type === type) || { season: 1, episode: 1, preferred_server: 'VidFast' };
-  let srvName = res.preferred_server, s = res.season, e = res.episode;
+  try {
+    const d = await tmdbRequest('/details', { type, id });
+    const title = d.title || d.name, year = (d.release_date || d.first_air_date || '').slice(0, 4);
+    const dtdd = await dtddCheck(title);
+    const safety = safetyOf(id, type, dtdd.status || 'Unvetted');
+    const skips = skipsOf(id, type);
+    const res = state.resume_state.find((r) => Number(r.tmdb_id) === id && r.media_type === type) || { season: 1, episode: 1, preferred_server: 'VidFast' };
+    let srvName = res.preferred_server, s = res.season, e = res.episode;
 
-  const draw = () => {
-    const srv = SERVERS.find((x) => x.name === srvName) || SERVERS[0];
-    const base = prefs.domainOverride || srv.base;
-    const url = type === 'tv' ? srv.tv(base, id, s, e) : srv.movie(base, id);
-    const rel = getServerReliability();
-    openModal(`
-      <h2>${esc(title)} <small>(${year})</small> <span class="badge badge-${safety}">${safety}</span></h2>
-      <p>${esc(d.overview || '')}</p>
-      <div class="pill-row">
-        <button id="m-wl" class="btn-soft">+ Watchlist</button>
-        <button id="m-log" class="btn-primary">Log</button>
-        <button id="m-th" class="btn-soft">🎭 Theater</button>
-        <button id="m-cp" class="btn-soft">Copy URL</button>
-        <a href="${url}" target="_blank" rel="noopener" class="btn-soft" style="text-decoration:none">Open</a>
-      </div>
-      <div class="pill-row">${SERVERS.map((x) => `<button class="chip ${srvName === x.name ? 'active' : ''}" data-s="${x.name}">${x.name}${rel[x.name] ? ` ${Math.round(rel[x.name].score * 100)}%` : ''}</button>`).join('')}</div>
-      <div class="player-wrap"><iframe src="${url}" allowfullscreen allow="autoplay; encrypted-media"></iframe></div>
-      ${type === 'tv' ? `<div class="filter-bar"><input id="ts" type="number" min="1" value="${s}" style="width:65px"/><input id="te" type="number" min="1" value="${e}" style="width:65px"/><button id="tgo" class="btn-soft">Load</button><button id="tn" class="btn-primary">Next →</button></div>` : ''}
-      <div class="panel">
-        <strong>🛡 Safety Override & Skips</strong>
-        <div class="filter-bar" style="margin-top:6px"><select id="ss">${['Safe', 'Caution', 'Unsafe', 'Unvetted'].map((st) => `<option ${safety === st ? 'selected' : ''}>${st}</option>`).join('')}</select><input id="sn" placeholder="Note" style="flex:1"/><button id="sv" class="btn-primary">Save</button></div>
-        <div class="filter-bar" style="margin:0"><input id="k1" placeholder="12:10" style="width:75px"/><input id="k2" placeholder="12:45" style="width:75px"/><input id="k3" placeholder="Skip note" style="flex:1"/><button id="ka" class="btn-soft">+ Skip</button></div>
-        ${skips.map((k) => `<div>⏩ ${esc(k.start)}–${esc(k.end)} — ${esc(k.note)}</div>`).join('')}
-      </div>`);
-    $('#m-th').addEventListener('click', () => $('#modal-card').classList.toggle('theater'));
-    $('#m-cp').addEventListener('click', () => { navigator.clipboard.writeText(url); toast('Copied'); });
-    $('#m-wl').addEventListener('click', async () => { await apiRequest('/api/watchlist', { method: 'POST', body: JSON.stringify(metaOf(d, type, id)) }); toast('Watchlisted'); refresh(); });
-    $('#m-log').addEventListener('click', () => openLog(metaOf(d, type, id)));
-    $('#modal-content').querySelectorAll('[data-s]').forEach((b) => b.addEventListener('click', () => { srvName = b.dataset.s; recordServerResult(srvName, true); draw(); }));
-    if (type === 'tv') {
-      const saveR = () => apiRequest('/api/resume', { method: 'POST', body: JSON.stringify({ ...metaOf(d, type, id), season: s, episode: e, preferred_server: srvName }) }).then(refresh);
-      $('#tgo').addEventListener('click', () => { s = +$('#ts').value; e = +$('#te').value; saveR(); draw(); });
-      $('#tn').addEventListener('click', () => { e += 1; saveR(); draw(); });
-    }
-    $('#sv').addEventListener('click', async () => { await apiRequest('/api/safety-override', { method: 'POST', body: JSON.stringify({ ...metaOf(d, type, id), status: $('#ss').value, note: $('#sn').value, skip_timestamps: skips }) }); toast('Saved'); refresh(); });
-    $('#ka').addEventListener('click', async () => {
-      const next = [...skips, { start: $('#k1').value, end: $('#k2').value, note: $('#k3').value }];
-      await apiRequest('/api/safety-override', { method: 'POST', body: JSON.stringify({ ...metaOf(d, type, id), status: $('#ss').value, note: $('#sn').value, skip_timestamps: next }) });
-      skips.push(next.at(-1)); toast('Skip added'); draw();
-    });
-    if (auto) recordServerResult(srvName, true);
-  };
-  draw();
+    const draw = () => {
+      const srv = SERVERS.find((x) => x.name === srvName) || SERVERS[0];
+      const base = prefs.domainOverride || srv.base;
+      const url = type === 'tv' ? srv.tv(base, id, s, e) : srv.movie(base, id);
+      const rel = getServerReliability();
+      openModal(`
+        <h2>${esc(title)} <small>(${year})</small> <span class="badge badge-${safety}">${safety}</span></h2>
+        <p>${esc(d.overview || '')}</p>
+        <div class="pill-row">
+          <button id="m-wl" class="btn-soft">+ Watchlist</button>
+          <button id="m-log" class="btn-primary">Log</button>
+          <button id="m-th" class="btn-soft">🎭 Theater</button>
+          <button id="m-cp" class="btn-soft">Copy URL</button>
+          <a href="${url}" target="_blank" rel="noopener" class="btn-soft" style="text-decoration:none">Open</a>
+        </div>
+        <div class="pill-row">${SERVERS.map((x) => `<button class="chip ${srvName === x.name ? 'active' : ''}" data-s="${x.name}">${x.name}${rel[x.name] ? ` ${Math.round(rel[x.name].score * 100)}%` : ''}</button>`).join('')}</div>
+        <div class="player-wrap"><iframe src="${url}" allowfullscreen allow="autoplay; encrypted-media"></iframe></div>
+        ${type === 'tv' ? `<div class="filter-bar"><input id="ts" type="number" min="1" value="${s}" style="width:65px"/><input id="te" type="number" min="1" value="${e}" style="width:65px"/><button id="tgo" class="btn-soft">Load</button><button id="tn" class="btn-primary">Next →</button></div>` : ''}
+        <div class="panel">
+          <strong>🛡 Safety Override & Skips</strong>
+          <div class="filter-bar" style="margin-top:6px"><select id="ss">${['Safe', 'Caution', 'Unsafe', 'Unvetted'].map((st) => `<option ${safety === st ? 'selected' : ''}>${st}</option>`).join('')}</select><input id="sn" placeholder="Note" style="flex:1"/><button id="sv" class="btn-primary">Save</button></div>
+          <div class="filter-bar" style="margin:0"><input id="k1" placeholder="12:10" style="width:75px"/><input id="k2" placeholder="12:45" style="width:75px"/><input id="k3" placeholder="Skip note" style="flex:1"/><button id="ka" class="btn-soft">+ Skip</button></div>
+          ${skips.map((k) => `<div>⏩ ${esc(k.start)}–${esc(k.end)} — ${esc(k.note)}</div>`).join('')}
+        </div>`);
+      $('#m-th').addEventListener('click', () => $('#modal-card').classList.toggle('theater'));
+      $('#m-cp').addEventListener('click', () => { navigator.clipboard.writeText(url); toast('Copied'); });
+      $('#m-wl').addEventListener('click', async () => { await apiRequest('/api/watchlist', { method: 'POST', body: JSON.stringify(metaOf(d, type, id)) }); toast('Watchlisted'); refresh(); });
+      $('#m-log').addEventListener('click', () => openLog(metaOf(d, type, id)));
+      $('#modal-content').querySelectorAll('[data-s]').forEach((b) => b.addEventListener('click', () => { srvName = b.dataset.s; recordServerResult(srvName, true); draw(); }));
+      if (type === 'tv') {
+        const saveR = () => apiRequest('/api/resume', { method: 'POST', body: JSON.stringify({ ...metaOf(d, type, id), season: s, episode: e, preferred_server: srvName }) }).then(refresh);
+        $('#tgo').addEventListener('click', () => { s = +$('#ts').value; e = +$('#te').value; saveR(); draw(); });
+        $('#tn').addEventListener('click', () => { e += 1; saveR(); draw(); });
+      }
+      $('#sv').addEventListener('click', async () => { await apiRequest('/api/safety-override', { method: 'POST', body: JSON.stringify({ ...metaOf(d, type, id), status: $('#ss').value, note: $('#sn').value, skip_timestamps: skips }) }); toast('Saved'); refresh(); });
+      $('#ka').addEventListener('click', async () => {
+        const next = [...skips, { start: $('#k1').value, end: $('#k2').value, note: $('#k3').value }];
+        await apiRequest('/api/safety-override', { method: 'POST', body: JSON.stringify({ ...metaOf(d, type, id), status: $('#ss').value, note: $('#sn').value, skip_timestamps: next }) });
+        skips.push(next.at(-1)); toast('Skip added'); draw();
+      });
+      if (auto) recordServerResult(srvName, true);
+    };
+    draw();
+  } catch (err) {
+    openModal(`<p>Error loading details: ${esc(err.message)}</p>`);
+  }
 }
 
 function openLog(meta) {
@@ -512,11 +498,17 @@ $('#global-search').addEventListener('input', () => {
   const q = $('#global-search').value.trim();
   if (!q) return $('#search-dropdown').classList.add('hidden');
   st = setTimeout(async () => {
-    const data = await tmdbRequest('/search', { q });
-    const items = (data.results || []).slice(0, 8);
-    $('#search-dropdown').innerHTML = items.map((i) => `<div class="search-item" data-x="${i.media_type}:${i.id}">${i.poster_path || i.profile_path ? `<img src="${IMG + (i.poster_path || i.profile_path)}" alt=""/>` : ''}<div><strong>${esc(i.title || i.name)}</strong><div style="font-size:.75rem;color:var(--muted)">${i.media_type.toUpperCase()}</div></div></div>`).join('');
-    $('#search-dropdown').classList.remove('hidden');
-    $('#search-dropdown').querySelectorAll('[data-x]').forEach((el) => el.addEventListener('click', () => { const [t, id] = el.dataset.x.split(':'); $('#search-dropdown').classList.add('hidden'); if (t !== 'person') openDetail(t, Number(id)); }));
+    try {
+      const data = await tmdbRequest('/search', { q });
+      const items = (data.results || []).slice(0, 8);
+      $('#search-dropdown').innerHTML = items.map((i) => `<div class="search-item" data-x="${i.media_type}:${i.id}">${i.poster_path || i.profile_path ? `<img src="${IMG + (i.poster_path || i.profile_path)}" alt=""/>` : ''}<div><strong>${esc(i.title || i.name)}</strong><div style="font-size:.75rem;color:var(--muted)">${(i.media_type || '').toUpperCase()}</div></div></div>`).join('');
+      $('#search-dropdown').classList.remove('hidden');
+      $('#search-dropdown').querySelectorAll('[data-x]').forEach((el) => el.addEventListener('click', () => {
+        const [t, id] = el.dataset.x.split(':');
+        $('#search-dropdown').classList.add('hidden');
+        if (t !== 'person') openDetail(t, Number(id));
+      }));
+    } catch {}
   }, 250);
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('#search-dropdown').classList.add('hidden'); closeModal(); } });
