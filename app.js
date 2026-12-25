@@ -153,8 +153,8 @@ async function viewBrowse() {
     </div>
     <div class="filter-bar panel">
       <select id="f-type"><option value="movie">Movies</option><option value="tv">TV</option></select>
-      <input id="f-y1" type="number" placeholder="Year from" style="width:95px" />
-      <input id="f-y2" type="number" placeholder="Year to" style="width:95px" />
+      <input id="f-y1" type="number" placeholder="From" style="width:95px" />
+      <input id="f-y2" type="number" placeholder="To" style="width:95px" />
       <input id="f-r" type="number" step="0.5" placeholder="Min ★" style="width:85px" />
       <select id="f-sort">
         <option value="popularity.desc">Popular</option>
@@ -168,7 +168,6 @@ async function viewBrowse() {
   const shelves = $('#shelves');
   const map = new Map();
 
-  // Helper: render a full paginated catalog grid ("See All" or Discover)
   const openCatalogGrid = async (title, path, baseParams, forcedType) => {
     let page = 1;
     let items = [];
@@ -208,13 +207,11 @@ async function viewBrowse() {
     } catch (err) { toast(err.message); }
   };
 
-  // Load all streaming catalog rows in parallel
   try {
     const responses = await Promise.all(
       CATALOGS.map((c) => tmdbRequest(c.path, c.params).catch(() => ({ results: [] })))
     );
 
-    // Build Hero Spotlight from the #1 trending item with a backdrop
     const trendingItems = (responses[0]?.results || []).filter((i) => i.backdrop_path);
     const hero = trendingItems[0];
     if (hero) {
@@ -248,7 +245,6 @@ async function viewBrowse() {
       });
     }
 
-    // Build personal shelves + TMDB catalog rows
     let html = '';
     const shortCozy = state.watchlist.filter((w) => w.runtime && w.runtime <= 95);
     const safePicks = state.watchlist.filter((w) => w.safety_status === 'Safe');
@@ -298,7 +294,6 @@ async function viewBrowse() {
     shelves.innerHTML = `<div class="panel">Could not load catalogs: ${esc(err.message)}</div>`;
   }
 
-  // Discover bar & chips
   $('#f-go').addEventListener('click', () => {
     const type = $('#f-type').value;
     openCatalogGrid(`💖 Discover ${type === 'tv' ? 'TV Shows' : 'Movies'}`, '/discover', {
@@ -319,22 +314,7 @@ async function viewBrowse() {
     viewBrowse();
   }));
 }
-  const discover = async (gid = '') => {
-    const type = $('#f-type').value;
-    const data = await tmdbRequest('/discover', { type, with_genres: gid, sort_by: $('#f-sort').value, 'vote_average.gte': $('#f-r').value, 'primary_release_date.gte': $('#f-y1').value && `${$('#f-y1').value}-01-01`, 'primary_release_date.lte': $('#f-y2').value && `${$('#f-y2').value}-12-31` });
-    const list = (data.results || []).map((i) => ({ ...i, media_type: type }));
-    const m = new Map(); list.forEach((i) => m.set(`${type}:${i.id}`, i));
-    shelves.innerHTML = `<section class="shelf"><h2>💖 Discover</h2><div class="grid-cards">${list.map(cardHTML).join('')}</div></section>`;
-    bindCards(shelves, m);
-  };
-  $('#f-go').addEventListener('click', () => discover(''));
-  $('#genre-chips').querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => {
-    $('#genre-chips').querySelectorAll('.chip').forEach((x) => x.classList.remove('active'));
-    c.classList.add('active');
-    c.dataset.g ? discover(c.dataset.g) : viewBrowse();
-  }));
-}
-
+  
 function viewWatchlist() {
   $('#app').innerHTML = `<div class="panel filter-bar"><strong>Watchlist (${prefs.actor})</strong><label><input type="checkbox" id="wl-s"/> Safe</label><label><input type="checkbox" id="wl-c"/> ≤ 95m</label><label><input type="checkbox" id="wl-u"/> Unvetted</label><select id="wl-sort"><option value="priority">Priority</option><option value="title">Title</option><option value="runtime">Runtime</option></select><button id="wl-shuf" class="btn-primary">🎲 Shuffle</button></div><div id="wl-g" class="grid-cards"></div>`;
   const draw = () => {
