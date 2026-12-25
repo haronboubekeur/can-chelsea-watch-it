@@ -9,12 +9,27 @@ export const DEFAULT_PREFS = {
   actor: 'Profile A',
   theme: 'day',
   domainOverride: '',
+  region: 'DZ',
+  wlView: 'grid',
+  autoSave: false,
+  favorites: {},
+  dtddRules: { Animals: 'Block' },
   speciesFilters: { dog: true, cat: true, horse: true, bird: true, reptile: true, insect: true, other: true },
 };
 
 export function loadPrefs() {
-  try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(K_PREFS) || '{}') }; }
-  catch { return { ...DEFAULT_PREFS }; }
+  try {
+    const saved = JSON.parse(localStorage.getItem(K_PREFS) || '{}');
+    return {
+      ...DEFAULT_PREFS,
+      ...saved,
+      favorites: { ...DEFAULT_PREFS.favorites, ...(saved.favorites || {}) },
+      dtddRules: { ...DEFAULT_PREFS.dtddRules, ...(saved.dtddRules || {}) },
+      speciesFilters: { ...DEFAULT_PREFS.speciesFilters, ...(saved.speciesFilters || {}) },
+    };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
 }
 export const savePrefs = (p) => localStorage.setItem(K_PREFS, JSON.stringify(p));
 export const saveDraft = (draft) => localStorage.setItem(K_DRAFT, JSON.stringify({ at: new Date().toISOString(), draft }));
@@ -71,12 +86,17 @@ export async function tmdbRequest(path, params) {
   return res.json();
 }
 
-export async function dtddCheck(title) {
-  if (!title) return { status: 'Unvetted', triggers: [] };
+export async function dtddCheck(title, opts = {}) {
+  if (!title && !opts.imdb && !opts.tmdb) return { status: 'Unknown', matched: false, triggers: [] };
   try {
-    const res = await fetch(fullUrl('/dtdd/check', { q: title }));
-    return res.ok ? res.json() : { status: 'Unvetted', triggers: [] };
+    const res = await fetch(fullUrl('/dtdd/check', {
+      q: title || '',
+      year: opts.year || '',
+      imdb: opts.imdb || '',
+      tmdb: opts.tmdb || '',
+    }));
+    return res.ok ? res.json() : { status: 'Unknown', matched: false, triggers: [] };
   } catch {
-    return { status: 'Unvetted', triggers: [] };
+    return { status: 'Unknown', matched: false, triggers: [] };
   }
 }
